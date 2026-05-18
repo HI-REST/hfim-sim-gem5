@@ -1,0 +1,183 @@
+"""
+gem5 injection run configuration for FIM.
+
+Restores from a golden checkpoint, configures FIMController SimObject
+with fault parameters, and runs to completion. The FIMController injects
+the fault at the specified instruction count.
+
+Usage:
+    gem5.opt --outdir=results/inj_0001 fim_inject.py \
+        --cmd=quicksort_dmr \
+        --cpu-type=AtomicSimpleCPU \
+        --checkpoint-dir=golden/checkpoints \
+        --checkpoint-restore=1 \
+        --fault-type=register \
+        --fault-target=a0 \
+        --fault-model=bit_flip \
+        --fault-mask=1 \
+        --inject-at-instr=5000 \
+        --injection-report=results/inj_0001/injection_report.json
+"""
+
+import argparse
+import os
+import sys
+
+import m5
+from m5.objects import *
+
+# Add parent directory to path for fim_system import
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fim_system import add_common_args, build_system
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="FIM injection run for gem5")
+    parser.add_argument("--board", type=str, default=None,
+                        help="Path to board spec YAML (replaces --cpu-type, --mem-size, cache args)")
+    add_common_args(parser)
+
+    # Checkpoint
+    parser.add_argument("--checkpoint-dir", type=str, required=True,
+                        help="Path to golden checkpoint directory")
+    parser.add_argument("--checkpoint-restore", type=int, default=1,
+                        help="Checkpoint number to restore (default: 1)")
+
+    # Fault parameters
+    parser.add_argument("--fault-type", type=str, required=True,
+                        choices=["register", "cache", "memory", "dram",
+                                 "phys_reg", "rename_map", "rob", "lsq",
+                                 "branch_pred", "cache_tag", "coherence", "tlb"],
+                        help="Fault target type (includes Tier 3 ultra targets)")
+    parser.add_argument("--fault-target", type=str, required=True,
+                        help="Target: register name (a0, sp) or cache level (l1d)")
+    parser.add_argument("--fault-model", type=str, default="bit_flip",
+                        choices=["bit_flip", "stuck_at_0", "stuck_at_1"],
+                        help="Fault model")
+    parser.add_argument("--fault-mask", type=int, default=0,
+                        help="Bit mask for fault (0 = random single bit)")
+    parser.add_argument("--inject-at-instr", type=int, default=0,
+                        help="Instruction count at which to inject fault")
+    parser.add_argument("--warmup-instr", type=int, default=1000,
+                        help="Warmup instructions after checkpoint restore")
+    parser.add_argument("--fault-persistence", type=str, default="transient",
+                        choices=["transient", "permanent"],
+                        help="Fault persistence: transient (one-shot) or permanent")
+    parser.add_argument("--dram-error-model", type=str, default="none",
+                        choices=["none", "single_bit", "multi_bit", "row", "retention"],
+                        help="DRAM error model for fault-type=dram")
+    parser.add_argument("--dram-mbu-count", type=int, default=2,
+                        help="Number of bits for multi_bit DRAM model")
+    parser.add_argument("--dram-ecc", action="store_true",
+                        help="Enable ECC simulation (SECDED)")
+    parser.add_argument("--max-ticks", type=int, default=0,
+                        help="Maximum simulation ticks (0 = unlimited)")
+    parser.add_argument("--injection-report", type=str, default="",
+                        help="Path to write JSON injection report")
+    parser.add_argument("--state-dump", type=str, default="",
+                        help="Path to write JSON state dump (registers, variables, cache)")
+    parser.add_argument("--observable-vars", type=str, default="",
+                        help="Observable variables as name:addr:size,... (hex addrs)")
+    parser.add_argument("--dump-cache-dirty", action="store_true",
+                        help="Include dirty cache lines in state dump")
+
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+
+    # Build system -- from board spec or from CLI args
+    if args.board:
+        from board_builder import build_system_from_spec
+        system, cpu, board_spec = build_system_from_spec(
+            args.board, args.cmd, mem_override=args.mem_size, args=args,
+        )
+        print(f"Board: {board_spec['board']['name']} ({board_spec['board']['soc']})")
+    else:
+        system, cpu = build_system(args)
+
+    # Parse observable variables: "array:0x80001000:65536,errors:0x80020000:4"
+    obs_addrs, obs_sizes, obs_names = [], [], []
+    if args.observable_vars:
+        for var_spec in args.observable_vars.split(","):
+            parts = var_spec.strip().split(":")
+            if len(parts) == 3:
+                obs_names.append(parts[0])
+                obs_addrs.append(int(parts[1], 0))
+                obs_sizes.append(int(parts[2], 0))
+
+    # Create FIMController SimObject
+    # manager must point to CPU so probe listeners attach to CPU's ppRetiredInsts
+    system.fim_controller = FIMController(
+        manager=cpu,
+        cpu=cpu,
+        fault_type=args.fault_type,
+        target_name=args.fault_target,
+        fault_mask=args.fault_mask,
+        fault_model=args.fault_model,
+        inject_at_instruction=args.inject_at_instr,
+        warmup_instructions=args.warmup_instr,
+        fault_persistence=args.fault_persistence,
+        dram_error_model=args.dram_error_model,
+        dram_multi_bit_count=args.dram_mbu_count,
+        dram_ecc_enabled=args.dram_ecc,
+        enabled=True,
+        output_file=args.injection_report,
+        state_dump_file=args.state_dump,
+        observable_addrs=obs_addrs,
+        observable_sizes=obs_sizes,
+        observable_names=obs_names,
+        dump_registers=bool(args.state_dump),
+        dump_cache_dirty=args.dump_cache_dirty,
+    )
+
+    # Wire cache target if cache injection requested (includes ultra targets)
+    if args.fault_type in ("cache", "cache_tag", "coherence"):
+        cache_map = {}
+        if hasattr(cpu, "dcache"):
+            cache_map["l1d"] = cpu.dcache
+        if hasattr(cpu, "icache"):
+            cache_map["l1i"] = cpu.icache
+        if hasattr(system, "l2cache"):
+            cache_map["l2"] = system.l2cache
+
+        target_lower = args.fault_target.lower()
+        if target_lower in cache_map:
+            system.fim_controller.target_cache = cache_map[target_lower]
+        else:
+            print(f"WARNING: Cache level '{args.fault_target}' not found. "
+                  f"Available: {list(cache_map.keys())}")
+
+    # Wire memory target if memory/DRAM injection or observable variables requested
+    if args.fault_type in ("memory", "dram") or args.observable_vars:
+        system.fim_controller.memory = system.mem_ctrl.dram
+
+    # Instantiate (with checkpoint restore if specified)
+    root = Root(full_system=False, system=system)
+
+    if args.checkpoint_dir:
+        print(f"Restoring checkpoint from {args.checkpoint_dir}")
+        m5.instantiate(args.checkpoint_dir)
+    else:
+        m5.instantiate()
+
+    print(f"FIM Injection Run: {args.cmd}")
+    print(f"Fault: {args.fault_type} target={args.fault_target} "
+          f"model={args.fault_model} mask=0x{args.fault_mask:x} "
+          f"at_instr={args.inject_at_instr}")
+
+    # Set max ticks if specified
+    max_ticks = args.max_ticks if args.max_ticks > 0 else m5.MaxTick
+
+    # Run simulation
+    exit_event = m5.simulate(max_ticks)
+    exit_cause = exit_event.getCause()
+
+    print(f"Exiting @ tick {m5.curTick()} because {exit_cause}")
+    print(f"FIM_EXIT_CAUSE: {exit_cause}")
+    print(f"FIM_TOTAL_INSTRUCTIONS: {cpu.totalInsts()}")
+
+
+if __name__ == "__m5_main__":
+    main()

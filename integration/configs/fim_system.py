@@ -1,0 +1,226 @@
+"""
+Shared gem5 SE-mode system builder for FIM.
+
+Constructs a RISC-V SE-mode system with configurable CPU, caches, and memory.
+Used by both fim_golden.py and fim_inject.py.
+"""
+
+import argparse
+import m5
+from m5.objects import *
+from m5.util import addToPath
+
+
+def add_common_args(parser):
+    """Add common CLI arguments shared by golden and inject configs."""
+    parser.add_argument("--cmd", type=str, required=True,
+                        help="Path to benchmark ELF binary")
+    parser.add_argument("--cpu-type", type=str, default="AtomicSimpleCPU",
+                        choices=["AtomicSimpleCPU", "TimingSimpleCPU",
+                                 "MinorCPU", "DerivO3CPU"],
+                        help="CPU model")
+    parser.add_argument("--mem-size", type=str, default="256MB",
+                        help="Memory size")
+    parser.add_argument("--l1i-size", type=str, default="32kB")
+    parser.add_argument("--l1i-assoc", type=int, default=2)
+    parser.add_argument("--l1d-size", type=str, default="32kB")
+    parser.add_argument("--l1d-assoc", type=int, default=2)
+    parser.add_argument("--l2-size", type=str, default="256kB")
+    parser.add_argument("--l2-assoc", type=int, default=8)
+    # Phase-2 / Phase-4 memory-backend selection
+    parser.add_argument(
+        "--mem-backend",
+        type=str,
+        default="gem5_builtin",
+        choices=["gem5_builtin", "dramsim3", "nvmain"],
+        help="Memory controller backend",
+    )
+    parser.add_argument(
+        "--dramsim3-ini",
+        type=str,
+        default=None,
+        help="Path to DRAMsim3 INI (required when --mem-backend=dramsim3)",
+    )
+    parser.add_argument(
+        "--nvmain-config",
+        type=str,
+        default=None,
+        help="Path to NVMain config (required when --mem-backend=nvmain)",
+    )
+    return parser
+
+
+def _build_mem_ctrl(args, mem_range):
+    """Factory for the memory controller SimObject.
+
+    Phase-2 / Phase-4 wiring point: returns a configured controller for
+    the chosen ``--mem-backend``. Caller wires the resulting object's
+    ``.port`` to ``membus.mem_side_ports``.
+    """
+    backend = getattr(args, "mem_backend", "gem5_builtin")
+
+    if backend == "gem5_builtin":
+        ctrl = MemCtrl()
+        ctrl.dram = DDR3_1600_8x8()
+        ctrl.dram.range = mem_range
+        return ctrl
+
+    if backend == "dramsim3":
+        if not args.dramsim3_ini:
+            raise ValueError(
+                "--mem-backend=dramsim3 requires --dramsim3-ini=<path>"
+            )
+        try:
+            ctrl = DRAMsim3()  # noqa: F821 — provided by gem5 build with ext=dramsim3
+        except NameError:
+            raise ValueError(
+                "DRAMsim3 SimObject not in this gem5 build. "
+                "Rebuild gem5 with `scons EXTRAS=<nvmain> ext=dramsim3 ...`."
+            )
+        ctrl.configFile = args.dramsim3_ini
+        ctrl.range = mem_range
+        return ctrl
+
+    if backend == "nvmain":
+        if not args.nvmain_config:
+            raise ValueError(
+                "--mem-backend=nvmain requires --nvmain-config=<path>"
+            )
+        try:
+            ctrl = NVMainMemory()  # noqa: F821 — provided by gem5 build with EXTRAS=nv-NVmain
+        except NameError:
+            raise ValueError(
+                "NVMainMemory SimObject not in this gem5 build. "
+                "Rebuild gem5 with `scons EXTRAS=/path/to/nv-NVmain ...`."
+            )
+        ctrl.config = args.nvmain_config
+        ctrl.range = mem_range
+        return ctrl
+
+    raise ValueError(f"Unknown mem_backend: {backend}")
+
+
+def build_system(args):
+    """Build a RISC-V SE-mode system from parsed arguments.
+
+    Returns:
+        (system, cpu) tuple.
+    """
+    system = System()
+    system.clk_domain = SrcClockDomain(clock="1GHz",
+                                       voltage_domain=VoltageDomain())
+    system.mem_mode = "timing" if args.cpu_type != "AtomicSimpleCPU" else "atomic"
+    system.mem_ranges = [AddrRange(args.mem_size)]
+
+    # CPU
+    cpu_class = {
+        "AtomicSimpleCPU": AtomicSimpleCPU,
+        "TimingSimpleCPU": TimingSimpleCPU,
+        "MinorCPU": MinorCPU,
+        "DerivO3CPU": DerivO3CPU,
+    }[args.cpu_type]
+
+    system.cpu = cpu_class()
+    system.cpu.createInterruptController()
+
+    # Memory bus
+    system.membus = SystemXBar()
+
+    # Caches (skip for AtomicSimpleCPU -- it doesn't use them)
+    if args.cpu_type != "AtomicSimpleCPU":
+        system.cpu.icache = L1ICache(size=args.l1i_size, assoc=args.l1i_assoc)
+        system.cpu.dcache = L1DCache(size=args.l1d_size, assoc=args.l1d_assoc)
+        system.l2bus = L2XBar()
+        system.l2cache = L2Cache(size=args.l2_size, assoc=args.l2_assoc)
+
+        # Connect caches
+        system.cpu.icache.connectCPU(system.cpu)
+        system.cpu.dcache.connectCPU(system.cpu)
+        system.cpu.icache.connectBus(system.l2bus)
+        system.cpu.dcache.connectBus(system.l2bus)
+        system.l2cache.connectCPUSideBus(system.l2bus)
+        system.l2cache.connectMemSideBus(system.membus)
+    else:
+        # AtomicSimpleCPU connects directly to memory bus
+        system.cpu.icache_port = system.membus.cpu_side_ports
+        system.cpu.dcache_port = system.membus.cpu_side_ports
+
+    # Memory controller
+    # Phase-2/Phase-4: backend-selectable memory controller
+    system.mem_ctrl = _build_mem_ctrl(args, system.mem_ranges[0])
+    system.mem_ctrl.port = system.membus.mem_side_ports
+
+    # System port
+    system.system_port = system.membus.cpu_side_ports
+
+    # Workload (SE mode)
+    process = Process(cmd=[args.cmd])
+    system.cpu.workload = process
+    system.cpu.createThreads()
+    system.workload = SEWorkload.init_compatible(args.cmd)
+
+    return system, system.cpu
+
+
+# Cache helper classes
+class L1ICache(Cache):
+    """L1 instruction cache."""
+    assoc = 2
+    tag_latency = 2
+    data_latency = 2
+    response_latency = 2
+    mshrs = 4
+    tgts_per_mshr = 20
+
+    def __init__(self, size="32kB", assoc=2):
+        super().__init__()
+        self.size = size
+        self.assoc = assoc
+
+    def connectCPU(self, cpu):
+        self.cpu_side = cpu.icache_port
+
+    def connectBus(self, bus):
+        self.mem_side = bus.cpu_side_ports
+
+
+class L1DCache(Cache):
+    """L1 data cache."""
+    assoc = 2
+    tag_latency = 2
+    data_latency = 2
+    response_latency = 2
+    mshrs = 4
+    tgts_per_mshr = 20
+
+    def __init__(self, size="32kB", assoc=2):
+        super().__init__()
+        self.size = size
+        self.assoc = assoc
+
+    def connectCPU(self, cpu):
+        self.cpu_side = cpu.dcache_port
+
+    def connectBus(self, bus):
+        self.mem_side = bus.cpu_side_ports
+
+
+class L2Cache(Cache):
+    """L2 unified cache."""
+    assoc = 8
+    tag_latency = 20
+    data_latency = 20
+    response_latency = 20
+    mshrs = 20
+    tgts_per_mshr = 12
+
+    def __init__(self, size="256kB", assoc=8):
+        super().__init__()
+        self.size = size
+        self.assoc = assoc
+
+    def connectCPUSideBus(self, bus):
+        self.cpu_side = bus.mem_side_ports
+
+    def connectMemSideBus(self, bus):
+        self.mem_side = bus.cpu_side_ports
