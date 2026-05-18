@@ -186,6 +186,14 @@ def main():
     # the teardown crashes; the segfault becomes pure post-mortem noise.
     m5.stats.dump()
 
+    # Fire registered C++ exit callbacks NOW, while the interpreter is still
+    # alive. FIMController's dumpState() is registered there; without this
+    # explicit call it never runs because Py_FinalizeEx segfaults before
+    # gem5's atexit handler in m5/simulate.py:189 has a chance to invoke
+    # doExitCleanup. Calling it directly bypasses the broken atexit path.
+    import _m5.core
+    _m5.core.doExitCleanup()
+
 
 if __name__ == "__m5_main__":
     main()
