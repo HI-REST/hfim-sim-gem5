@@ -38,8 +38,9 @@ def parse_args():
     add_common_args(parser)
 
     # Checkpoint
-    parser.add_argument("--checkpoint-dir", type=str, required=True,
-                        help="Path to golden checkpoint directory")
+    parser.add_argument("--checkpoint-dir", type=str, default="",
+                        help="Path to golden checkpoint directory (optional - "
+                             "if empty, gem5 starts from a fresh SE-mode init)")
     parser.add_argument("--checkpoint-restore", type=int, default=1,
                         help="Checkpoint number to restore (default: 1)")
 
