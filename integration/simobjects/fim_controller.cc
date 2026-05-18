@@ -198,6 +198,9 @@ FIMController::regProbeListeners()
     if (!enabled)
         return;
 
+    // ProbeListenerArg(this, name, func) calls this->getProbeManager()
+    // which returns the `manager` param wired to `cpu` in fim_inject.py.
+    // Attaches to cpu's RetiredInsts probe point.
     listeners.push_back(
         new ProbeListenerArg<FIMController, uint64_t>(
             this, "RetiredInsts", &FIMController::onInstCommit));
