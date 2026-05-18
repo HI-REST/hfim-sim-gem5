@@ -55,8 +55,9 @@ def parse_args():
     parser.add_argument("--fault-model", type=str, default="bit_flip",
                         choices=["bit_flip", "stuck_at_0", "stuck_at_1"],
                         help="Fault model")
-    parser.add_argument("--fault-mask", type=int, default=0,
-                        help="Bit mask for fault (0 = random single bit)")
+    parser.add_argument("--fault-mask", type=lambda s: int(s, 0), default=0,
+                        help="Bit mask for fault (0 = random single bit). "
+                             "Accepts decimal or 0x-prefixed hex.")
     parser.add_argument("--inject-at-instr", type=int, default=0,
                         help="Instruction count at which to inject fault")
     parser.add_argument("--warmup-instr", type=int, default=1000,
