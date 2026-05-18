@@ -25,6 +25,7 @@
 #include <set>
 #include "mem/packet.hh"
 #include "mem/request.hh"
+#include "mem/se_translating_port_proxy.hh"
 #include "sim/core.hh"
 #include "sim/cur_tick.hh"
 
@@ -891,18 +892,16 @@ FIMController::dumpState() const
             out << "      \"size\": " << size << ",\n";
             out << "      \"data\": [";
 
-            // Read memory via functional access
+            // Read memory via the SE-mode translating port proxy. The
+            // observable_vars CLI gives us VIRTUAL addresses (resolved from
+            // the ELF symbol table on the host). The simulated process
+            // accesses memory through page tables, so functionalAccess()
+            // on the raw vaddr would read at the wrong physical location
+            // and return zeros. SETranslatingPortProxy walks the page
+            // table just like a CPU load would, which is what we want.
             std::vector<uint8_t> buf(size);
-            for (uint64_t offset = 0; offset < size; offset++) {
-                auto req = std::make_shared<Request>(
-                    addr + offset, 1, 0, Request::funcRequestorId);
-                PacketPtr pkt = new Packet(req, MemCmd::ReadReq);
-                uint8_t byte;
-                pkt->dataStatic(&byte);
-                mem->functionalAccess(pkt);
-                buf[offset] = byte;
-                delete pkt;
-            }
+            SETranslatingPortProxy virt_mem(tc, SETranslatingPortProxy::Always);
+            virt_mem.readBlob(addr, buf.data(), size);
 
             for (uint64_t i = 0; i < size; i++) {
                 out << (int)buf[i];
