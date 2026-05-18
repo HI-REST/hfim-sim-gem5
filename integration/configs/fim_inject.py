@@ -179,6 +179,13 @@ def main():
     print(f"FIM_EXIT_CAUSE: {exit_cause}")
     print(f"FIM_TOTAL_INSTRUCTIONS: {cpu.totalInsts()}")
 
+    # Dump stats explicitly before Python tears down. gem5 v23.0.1.0 SE-mode
+    # has a known atexit teardown segfault (validated 2026-05-18 via vanilla
+    # gem5 SE smoke + 7-2 debug) - the implicit dump in Py_FinalizeEx never
+    # runs. Calling dump() here guarantees stats.txt is non-empty even when
+    # the teardown crashes; the segfault becomes pure post-mortem noise.
+    m5.stats.dump()
+
 
 if __name__ == "__m5_main__":
     main()

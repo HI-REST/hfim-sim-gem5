@@ -71,7 +71,7 @@ def _build_mem_ctrl(args, mem_range):
                 "--mem-backend=dramsim3 requires --dramsim3-ini=<path>"
             )
         try:
-            ctrl = DRAMsim3()  # noqa: F821 — provided by gem5 build with ext=dramsim3
+            ctrl = DRAMsim3()  # noqa: F821 - provided by gem5 build with ext=dramsim3
         except NameError:
             raise ValueError(
                 "DRAMsim3 SimObject not in this gem5 build. "
@@ -87,7 +87,7 @@ def _build_mem_ctrl(args, mem_range):
                 "--mem-backend=nvmain requires --nvmain-config=<path>"
             )
         try:
-            ctrl = NVMainMemory()  # noqa: F821 — provided by gem5 build with EXTRAS=nv-NVmain
+            ctrl = NVMainMemory()  # noqa: F821 - provided by gem5 build with EXTRAS=nv-NVmain
         except NameError:
             raise ValueError(
                 "NVMainMemory SimObject not in this gem5 build. "

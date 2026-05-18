@@ -79,6 +79,9 @@ def main():
     # Print instruction count for FIM
     print(f"FIM_TOTAL_INSTRUCTIONS: {cpu.totalInsts()}")
 
+    # See fim_inject.py - explicit stats dump to survive gem5 v23 SE teardown crash.
+    m5.stats.dump()
+
 
 if __name__ == "__m5_main__":
     main()
