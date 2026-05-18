@@ -1,0 +1,974 @@
+/*
+ * Copyright (C) 2024 HI-REST and the HFIM contributors
+ * All rights reserved.
+ *
+ * FIMController implementation: fault injection via gem5 SimObject.
+ *
+ * Listens to CPU ppRetiredInsts probe point to count committed
+ * instructions. At the target instruction count, injects a fault
+ * into the specified target (register, cache block, or memory byte).
+ */
+
+#include "fim/fim_controller.hh"
+
+#include <fstream>
+
+#include "base/logging.hh"
+#include "base/random.hh"
+#include "base/trace.hh"
+#include "cpu/thread_context.hh"
+#include "arch/riscv/regs/int.hh"
+#include "arch/riscv/regs/float.hh"
+#include "debug/FIM.hh"
+#include "fim/fim_cache_access.hh"
+#include "fim/ultra_injector.hh"
+#include <set>
+#include "mem/packet.hh"
+#include "mem/request.hh"
+#include "sim/core.hh"
+#include "sim/cur_tick.hh"
+
+namespace gem5
+{
+
+/* ================================================================
+ * RISC-V register name → index mapping tables.
+ *
+ * ABI names map to architectural register indices (0-31).
+ * Both integer and floating-point registers supported.
+ * ================================================================ */
+
+const std::unordered_map<std::string, RegIndex>
+FIMController::intRegMap = {
+    {"zero", 0}, {"ra", 1},  {"sp", 2},   {"gp", 3},
+    {"tp", 4},   {"t0", 5},  {"t1", 6},   {"t2", 7},
+    {"s0", 8},   {"fp", 8},  {"s1", 9},
+    {"a0", 10},  {"a1", 11}, {"a2", 12},  {"a3", 13},
+    {"a4", 14},  {"a5", 15}, {"a6", 16},  {"a7", 17},
+    {"s2", 18},  {"s3", 19}, {"s4", 20},  {"s5", 21},
+    {"s6", 22},  {"s7", 23}, {"s8", 24},  {"s9", 25},
+    {"s10", 26}, {"s11", 27},
+    {"t3", 28},  {"t4", 29}, {"t5", 30},  {"t6", 31},
+    // x-number aliases
+    {"x0", 0},   {"x1", 1},  {"x2", 2},   {"x3", 3},
+    {"x4", 4},   {"x5", 5},  {"x6", 6},   {"x7", 7},
+    {"x8", 8},   {"x9", 9},  {"x10", 10}, {"x11", 11},
+    {"x12", 12}, {"x13", 13},{"x14", 14}, {"x15", 15},
+    {"x16", 16}, {"x17", 17},{"x18", 18}, {"x19", 19},
+    {"x20", 20}, {"x21", 21},{"x22", 22}, {"x23", 23},
+    {"x24", 24}, {"x25", 25},{"x26", 26}, {"x27", 27},
+    {"x28", 28}, {"x29", 29},{"x30", 30}, {"x31", 31},
+};
+
+const std::unordered_map<std::string, RegIndex>
+FIMController::floatRegMap = {
+    {"ft0", 0},  {"ft1", 1},  {"ft2", 2},   {"ft3", 3},
+    {"ft4", 4},  {"ft5", 5},  {"ft6", 6},   {"ft7", 7},
+    {"fs0", 8},  {"fs1", 9},
+    {"fa0", 10}, {"fa1", 11}, {"fa2", 12},  {"fa3", 13},
+    {"fa4", 14}, {"fa5", 15}, {"fa6", 16},  {"fa7", 17},
+    {"fs2", 18}, {"fs3", 19}, {"fs4", 20},  {"fs5", 21},
+    {"fs6", 22}, {"fs7", 23}, {"fs8", 24},  {"fs9", 25},
+    {"fs10", 26},{"fs11", 27},
+    {"ft8", 28}, {"ft9", 29}, {"ft10", 30}, {"ft11", 31},
+    // f-number aliases
+    {"f0", 0},   {"f1", 1},  {"f2", 2},   {"f3", 3},
+    {"f4", 4},   {"f5", 5},  {"f6", 6},   {"f7", 7},
+    {"f8", 8},   {"f9", 9},  {"f10", 10}, {"f11", 11},
+    {"f12", 12}, {"f13", 13},{"f14", 14}, {"f15", 15},
+    {"f16", 16}, {"f17", 17},{"f18", 18}, {"f19", 19},
+    {"f20", 20}, {"f21", 21},{"f22", 22}, {"f23", 23},
+    {"f24", 24}, {"f25", 25},{"f26", 26}, {"f27", 27},
+    {"f28", 28}, {"f29", 29},{"f30", 30}, {"f31", 31},
+};
+
+/* ================================================================
+ * Constructor
+ * ================================================================ */
+
+FIMController::FIMController(const Params &p)
+    : ProbeListenerObject(p),
+      cpu(p.cpu),
+      targetCache(p.target_cache),
+      mem(p.memory),
+      faultType(p.fault_type),
+      targetName(p.target_name),
+      faultMask(p.fault_mask),
+      faultModel(p.fault_model),
+      injectAtInstruction(p.inject_at_instruction),
+      warmupInstructions(p.warmup_instructions),
+      dramErrorModel(p.dram_error_model),
+      dramMultiBitCount(p.dram_multi_bit_count),
+      dramRowSize(p.dram_row_size),
+      dramEccEnabled(p.dram_ecc_enabled),
+      enabled(p.enabled),
+      permanentFault(p.fault_persistence == "permanent"),
+      outputFile(p.output_file),
+      stateDumpFile(p.state_dump_file),
+      observableAddrs(p.observable_addrs),
+      observableSizes(p.observable_sizes),
+      observableNames(p.observable_names),
+      dumpRegisters(p.dump_registers),
+      dumpCacheDirty(p.dump_cache_dirty),
+      committedInsts(0),
+      injected(false),
+      warmupComplete(warmupInstructions == 0),
+      stats(this)
+{
+    // Initialize permanent fault state
+    permanentFaultState.active = false;
+    permanentFaultState.isFloat = false;
+    permanentFaultState.regIndex = 0;
+
+    // Generate random single-bit mask if none specified
+    if (faultMask == 0) {
+        if (faultType == "register") {
+            int bit = random_mt.random<int>(0, REGISTER_WIDTH_BITS - 1);
+            faultMask = uint64_t(1) << bit;
+        } else {
+            int bit = random_mt.random<int>(0, BYTE_WIDTH_BITS - 1);
+            faultMask = uint64_t(1) << bit;
+        }
+        DPRINTF(FIM, "Generated random fault mask: 0x%016lx\n", faultMask);
+    }
+}
+
+/* ================================================================
+ * Initialization
+ * ================================================================ */
+
+void
+FIMController::init()
+{
+    ProbeListenerObject::init();
+
+    fatal_if(!cpu, "FIMController requires a CPU connection");
+
+    if (faultType == "cache") {
+        fatal_if(!targetCache,
+            "FIMController: cache injection requires target_cache");
+    }
+
+    if (faultType == "memory") {
+        fatal_if(!mem,
+            "FIMController: memory injection requires memory connection");
+    }
+
+    // Validate fault_type
+    // Validate fault_type (includes Tier 3 ultra targets)
+    static const std::set<std::string> validTypes = {
+        "register", "cache", "memory", "dram",
+        "phys_reg", "rename_map", "rob", "lsq",
+        "branch_pred", "cache_tag", "coherence", "tlb"
+    };
+    fatal_if(validTypes.find(faultType) == validTypes.end(),
+        "FIMController: invalid fault_type '%s'", faultType.c_str());
+
+    // Validate fault_model
+    fatal_if(faultModel != "bit_flip" && faultModel != "stuck_at_0" &&
+             faultModel != "stuck_at_1",
+        "FIMController: invalid fault_model '%s' "
+        "(expected: bit_flip, stuck_at_0, stuck_at_1)", faultModel.c_str());
+
+    // Validate register name for register injection
+    if (faultType == "register") {
+        bool isIntReg = intRegMap.count(targetName) > 0;
+        bool isFloatReg = floatRegMap.count(targetName) > 0;
+        fatal_if(!isIntReg && !isFloatReg,
+            "FIMController: unknown register name '%s'", targetName.c_str());
+    }
+
+    DPRINTF(FIM, "FIMController initialized: type=%s target=%s "
+            "model=%s mask=0x%016lx inject_at=%lu warmup=%lu enabled=%d\n",
+            faultType, targetName, faultModel, faultMask,
+            injectAtInstruction, warmupInstructions, enabled);
+}
+
+/* ================================================================
+ * Probe point registration
+ *
+ * ppRetiredInsts is a PMU probe point on BaseCPU that fires on
+ * every committed instruction. The payload is uint64_t (unused
+ * here — we just count events).
+ * ================================================================ */
+
+void
+FIMController::regProbeListeners()
+{
+    if (!enabled)
+        return;
+
+    listeners.push_back(
+        new ProbeListenerArg<FIMController, uint64_t>(
+            this, "RetiredInsts", &FIMController::onInstCommit));
+
+    DPRINTF(FIM, "Registered RetiredInsts probe listener on CPU %s\n",
+            cpu->name());
+}
+
+void
+FIMController::startup()
+{
+    ProbeListenerObject::startup();
+
+    if (enabled) {
+        inform("FIMController: armed for %s injection at instruction %lu "
+               "(target=%s, model=%s, mask=0x%016lx)",
+               faultType, injectAtInstruction, targetName,
+               faultModel, faultMask);
+    }
+
+    // Register exit callback for state dump
+    if (!stateDumpFile.empty()) {
+        registerExitCallback([this]() { dumpState(); });
+        DPRINTF(FIM, "Registered exit callback for state dump: %s\n",
+                stateDumpFile.c_str());
+    }
+}
+
+/* ================================================================
+ * Instruction commit callback
+ *
+ * Called on every committed instruction via ppRetiredInsts probe.
+ * Handles warmup phase, then triggers injection at the target count.
+ * ================================================================ */
+
+void
+FIMController::onInstCommit(const uint64_t &val)
+{
+    // Reapply permanent fault on every instruction commit
+    if (injected && permanentFault && permanentFaultState.active) {
+        reapplyPermanentFault();
+        return;
+    }
+
+    if (injected)
+        return;
+
+    // Warmup phase: skip counting until warmup is complete
+    if (!warmupComplete) {
+        committedInsts++;
+        if (committedInsts >= warmupInstructions) {
+            warmupComplete = true;
+            committedInsts = 0;
+            DPRINTF(FIM, "Warmup complete after %lu instructions\n",
+                    warmupInstructions);
+        }
+        return;
+    }
+
+    committedInsts++;
+
+    if (committedInsts >= injectAtInstruction) {
+        DPRINTF(FIM, "Injection trigger at instruction %lu (target=%lu)\n",
+                committedInsts, injectAtInstruction);
+        injectFault();
+    }
+}
+
+/* ================================================================
+ * Fault injection dispatch
+ * ================================================================ */
+
+void
+FIMController::injectFault()
+{
+    if (faultType == "register") {
+        injectRegisterFault();
+    } else if (faultType == "cache") {
+        injectCacheFault();
+    } else if (faultType == "memory") {
+        injectMemoryFault();
+    } else if (faultType == "dram") {
+        injectDramFault();
+    } else if (faultType == "phys_reg" || faultType == "rename_map" ||
+               faultType == "cache_tag" || faultType == "coherence" ||
+               faultType == "rob" || faultType == "lsq" ||
+               faultType == "branch_pred" || faultType == "tlb") {
+        injectUltraFault();
+    }
+}
+
+/* ================================================================
+ * Register fault injection
+ *
+ * Reads the target register via ThreadContext, applies the fault
+ * model (XOR / AND-NOT / OR), and writes back. For O3CPU this
+ * triggers squashFromTC() for pipeline consistency.
+ * ================================================================ */
+
+void
+FIMController::injectRegisterFault()
+{
+    ThreadContext *tc = cpu->getContext(0);
+
+    auto intIt = intRegMap.find(targetName);
+    auto floatIt = floatRegMap.find(targetName);
+
+    if (intIt != intRegMap.end()) {
+        // Integer register injection
+        RegId regId = RiscvISA::intRegClass[intIt->second];
+        RegVal original = tc->getReg(regId);
+        RegVal faulty = applyFaultModel(original, faultMask);
+        tc->setReg(regId, faulty);
+
+        DPRINTF(FIM, "Register injection: %s (int x%d) "
+                "original=0x%016lx faulty=0x%016lx mask=0x%016lx "
+                "model=%s inst=%lu\n",
+                targetName, intIt->second, original, faulty,
+                faultMask, faultModel, committedInsts);
+
+        injected = true;
+        stats.faultsInjected++;
+        stats.instrAtInjection = committedInsts;
+        stats.tickAtInjection = curTick();
+
+        // Store for permanent fault reapplication
+        if (permanentFault) {
+            permanentFaultState.targetType = "register";
+            permanentFaultState.targetName = targetName;
+            permanentFaultState.mask = faultMask;
+            permanentFaultState.regIndex = intIt->second;
+            permanentFaultState.isFloat = false;
+            permanentFaultState.active = true;
+        }
+
+        writeReport(targetName, original, faulty);
+
+    } else if (floatIt != floatRegMap.end()) {
+        // Float register injection
+        RegId regId = RiscvISA::floatRegClass[floatIt->second];
+        RegVal original = tc->getReg(regId);
+        RegVal faulty = applyFaultModel(original, faultMask);
+        tc->setReg(regId, faulty);
+
+        DPRINTF(FIM, "Register injection: %s (float f%d) "
+                "original=0x%016lx faulty=0x%016lx mask=0x%016lx "
+                "model=%s inst=%lu\n",
+                targetName, floatIt->second, original, faulty,
+                faultMask, faultModel, committedInsts);
+
+        injected = true;
+        stats.faultsInjected++;
+        stats.instrAtInjection = committedInsts;
+        stats.tickAtInjection = curTick();
+
+        // Store for permanent fault reapplication
+        if (permanentFault) {
+            permanentFaultState.targetType = "register";
+            permanentFaultState.targetName = targetName;
+            permanentFaultState.mask = faultMask;
+            permanentFaultState.regIndex = floatIt->second;
+            permanentFaultState.isFloat = true;
+            permanentFaultState.active = true;
+        }
+
+        writeReport(targetName, original, faulty);
+    }
+}
+
+/* ================================================================
+ * Cache fault injection
+ *
+ * Iterates over cache blocks to find valid entries, selects one
+ * at random, and corrupts a random byte within the block.
+ * ================================================================ */
+
+void
+FIMController::injectCacheFault()
+{
+    // Access cache tags via getTags() (requires BaseCache patch,
+    // see fim_cache_access.hh for details)
+    BaseTags *cacheTags = targetCache->getTags();
+
+    // Collect pointers to all valid blocks
+    std::vector<CacheBlk*> validBlocks;
+    cacheTags->forEachBlk([&](CacheBlk &blk) {
+        if (blk.isValid()) {
+            validBlocks.push_back(&blk);
+        }
+    });
+
+    if (validBlocks.empty()) {
+        warn("FIMController: no valid cache blocks found for injection");
+        return;
+    }
+
+    // Select random valid block
+    CacheBlk *targetBlk = validBlocks[
+        random_mt.random<int>(0, validBlocks.size() - 1)];
+
+    if (!targetBlk->data) {
+        warn("FIMController: selected cache block has no data array");
+        return;
+    }
+
+    // Random byte offset within the block
+    unsigned blkSize = targetCache->getBlockSize();
+    int offset = random_mt.random<int>(0, blkSize - 1);
+
+    uint8_t original = targetBlk->data[offset];
+    uint8_t mask = static_cast<uint8_t>(faultMask & 0xFF);
+    uint8_t faulty = applyFaultModelByte(original, mask);
+    targetBlk->data[offset] = faulty;
+
+    DPRINTF(FIM, "Cache injection: set=%d way=%d offset=%d "
+            "original=0x%02x faulty=0x%02x mask=0x%02x "
+            "model=%s inst=%lu\n",
+            targetBlk->getSet(), targetBlk->getWay(), offset,
+            original, faulty, mask, faultModel, committedInsts);
+
+    injected = true;
+    stats.faultsInjected++;
+    stats.instrAtInjection = committedInsts;
+    stats.tickAtInjection = curTick();
+
+    writeReport("cache[set=" + std::to_string(targetBlk->getSet()) +
+                ",way=" + std::to_string(targetBlk->getWay()) +
+                ",off=" + std::to_string(offset) + "]",
+                original, faulty);
+}
+
+/* ================================================================
+ * Memory fault injection
+ *
+ * Uses AbstractMemory's functional access to read a byte at a
+ * random address within the memory range, corrupt it, and write
+ * it back.
+ * ================================================================ */
+
+void
+FIMController::injectMemoryFault()
+{
+    // Get the memory address range
+    AddrRange range = mem->getAddrRange();
+    Addr start = range.start();
+    Addr size = range.size();
+
+    if (size == 0) {
+        warn("FIMController: memory range is empty, cannot inject");
+        return;
+    }
+
+    // Select random address within range
+    Addr target = start + random_mt.random<Addr>(0, size - 1);
+
+    // Read one byte via functional access
+    uint8_t buf[1];
+    auto req = std::make_shared<Request>(target, 1, 0, Request::funcRequestorId);
+    PacketPtr pkt = new Packet(req, MemCmd::ReadReq);
+    pkt->dataStatic(buf);
+    mem->functionalAccess(pkt);
+
+    uint8_t original = buf[0];
+    uint8_t mask = static_cast<uint8_t>(faultMask & 0xFF);
+    uint8_t faulty = applyFaultModelByte(original, mask);
+    buf[0] = faulty;
+
+    // Write back corrupted byte
+    pkt->cmd = MemCmd::WriteReq;
+    mem->functionalAccess(pkt);
+    delete pkt;
+
+    DPRINTF(FIM, "Memory injection: addr=0x%016lx "
+            "original=0x%02x faulty=0x%02x mask=0x%02x "
+            "model=%s inst=%lu\n",
+            target, original, faulty, mask, faultModel, committedInsts);
+
+    injected = true;
+    stats.faultsInjected++;
+    stats.instrAtInjection = committedInsts;
+    stats.tickAtInjection = curTick();
+
+    writeReport("mem[0x" + csprintf("%016lx", target) + "]",
+                original, faulty);
+}
+
+/* ================================================================
+ * Fault model application
+ * ================================================================ */
+
+uint64_t
+FIMController::applyFaultModel(uint64_t original, uint64_t mask) const
+{
+    if (faultModel == "bit_flip") {
+        return original ^ mask;
+    } else if (faultModel == "stuck_at_0") {
+        return original & ~mask;
+    } else {
+        // stuck_at_1
+        return original | mask;
+    }
+}
+
+uint8_t
+FIMController::applyFaultModelByte(uint8_t original, uint8_t mask) const
+{
+    if (faultModel == "bit_flip") {
+        return original ^ mask;
+    } else if (faultModel == "stuck_at_0") {
+        return original & ~mask;
+    } else {
+        // stuck_at_1
+        return original | mask;
+    }
+}
+
+/* ================================================================
+ * JSON injection report
+ * ================================================================ */
+
+void
+FIMController::writeReport(const std::string &targetDesc,
+                           uint64_t original, uint64_t faulty) const
+{
+    if (outputFile.empty())
+        return;
+
+    std::ofstream out(outputFile);
+    if (!out.is_open()) {
+        warn("FIMController: cannot open output file '%s'", outputFile);
+        return;
+    }
+
+    out << "{\n"
+        << "  \"fault_type\": \"" << faultType << "\",\n"
+        << "  \"target\": \"" << targetDesc << "\",\n"
+        << "  \"fault_model\": \"" << faultModel << "\",\n"
+        << "  \"fault_mask\": \"0x"
+            << csprintf("%016lx", faultMask) << "\",\n"
+        << "  \"original_value\": \"0x"
+            << csprintf("%016lx", original) << "\",\n"
+        << "  \"faulty_value\": \"0x"
+            << csprintf("%016lx", faulty) << "\",\n"
+        << "  \"instruction_count\": " << committedInsts << ",\n"
+        << "  \"tick\": " << curTick() << ",\n"
+        << "  \"warmup_instructions\": " << warmupInstructions << ",\n"
+        << "  \"inject_at_instruction\": " << injectAtInstruction << "\n"
+        << "}\n";
+
+    out.close();
+
+    DPRINTF(FIM, "Injection report written to %s\n", outputFile);
+}
+
+/* ================================================================
+ * Tier 3: Ultra Injector dispatch
+ *
+ * Routes to the appropriate UltraInjector method based on faultType.
+ * Requires DerivO3CPU for pipeline-internal targets (phys_reg,
+ * rename_map, rob, lsq, branch_pred). Cache/TLB targets work
+ * with any CPU model.
+ * ================================================================ */
+
+void
+FIMController::injectUltraFault()
+{
+    UltraInjector::InjectionResult result;
+
+    if (faultType == "phys_reg") {
+        auto *o3cpu = dynamic_cast<o3::CPU*>(cpu);
+        fatal_if(!o3cpu, "phys_reg injection requires DerivO3CPU");
+        result = UltraInjector::injectPhysRegFile(
+            o3cpu, -1, faultMask, faultModel);
+
+    } else if (faultType == "rename_map") {
+        auto *o3cpu = dynamic_cast<o3::CPU*>(cpu);
+        fatal_if(!o3cpu, "rename_map injection requires DerivO3CPU");
+        auto it = intRegMap.find(targetName);
+        int archIdx = (it != intRegMap.end()) ? it->second :
+                      random_mt.random<int>(0, 31);
+        result = UltraInjector::injectRenameMap(o3cpu, archIdx);
+
+    } else if (faultType == "cache_tag") {
+        fatal_if(!targetCache, "cache_tag injection requires target_cache");
+        result = UltraInjector::injectCacheTag(targetCache, faultMask);
+
+    } else if (faultType == "coherence") {
+        fatal_if(!targetCache, "coherence injection requires target_cache");
+        result = UltraInjector::injectCoherenceState(targetCache);
+
+    } else if (faultType == "rob") {
+        auto *o3cpu = dynamic_cast<o3::CPU*>(cpu);
+        fatal_if(!o3cpu, "rob injection requires DerivO3CPU");
+        result = UltraInjector::injectROB(o3cpu);
+
+    } else if (faultType == "lsq") {
+        auto *o3cpu = dynamic_cast<o3::CPU*>(cpu);
+        fatal_if(!o3cpu, "lsq injection requires DerivO3CPU");
+        result = UltraInjector::injectLSQ(o3cpu, faultMask);
+
+    } else if (faultType == "branch_pred") {
+        result = UltraInjector::injectBranchPredictor(cpu, targetName);
+
+    } else if (faultType == "tlb") {
+        result = UltraInjector::injectTLB(cpu, targetName);
+    }
+
+    if (result.success) {
+        injected = true;
+        stats.faultsInjected++;
+        stats.instrAtInjection = committedInsts;
+        stats.tickAtInjection = curTick();
+
+        writeReport(result.target_desc,
+                    result.original_value, result.faulty_value);
+
+        DPRINTF(FIM, "UltraInjector: %s -- %s\n",
+                result.target_desc, result.details);
+    } else {
+        warn("UltraInjector failed: %s", result.details);
+    }
+}
+
+/* ================================================================
+ * DRAM fault injection
+ *
+ * Models DRAM-specific error patterns:
+ * - single_bit: Standard SEU (same as memory but at DRAM level)
+ * - multi_bit: Multi-Bit Upset (MBU) — adjacent cells affected
+ * - row: Row hammer — corrupt entire DRAM row
+ * - retention: Data retention error — random bits decay
+ *
+ * ECC simulation (SECDED): corrects 1-bit errors, detects 2-bit,
+ * silent corruption on 3+ bit errors.
+ * ================================================================ */
+
+void
+FIMController::injectDramFault()
+{
+    fatal_if(!mem, "FIMController: DRAM injection requires memory connection");
+
+    AddrRange range = mem->getAddrRange();
+    Addr start = range.start();
+    Addr size = range.size();
+
+    if (size == 0) {
+        warn("FIMController: memory range is empty, cannot inject DRAM fault");
+        return;
+    }
+
+    // Select random target address
+    Addr target = start + random_mt.random<Addr>(0, size - 1);
+
+    std::string model = dramErrorModel;
+    if (model == "none") model = "single_bit";
+
+    int bitsFlipped = 0;
+
+    if (model == "single_bit") {
+        // Standard single-bit upset
+        uint8_t buf[1];
+        auto req = std::make_shared<Request>(target, 1, 0, Request::funcRequestorId);
+        PacketPtr pkt = new Packet(req, MemCmd::ReadReq);
+        pkt->dataStatic(buf);
+        mem->functionalAccess(pkt);
+
+        uint8_t original = buf[0];
+        int bit = random_mt.random<int>(0, 7);
+        buf[0] = original ^ (1 << bit);
+        bitsFlipped = 1;
+
+        pkt->cmd = MemCmd::WriteReq;
+        mem->functionalAccess(pkt);
+        delete pkt;
+
+        DPRINTF(FIM, "DRAM single-bit: addr=0x%016lx byte 0x%02x->0x%02x bit=%d\n",
+                target, original, buf[0], bit);
+
+    } else if (model == "multi_bit") {
+        // Multi-Bit Upset: flip N adjacent bits in same byte
+        uint8_t buf[1];
+        auto req = std::make_shared<Request>(target, 1, 0, Request::funcRequestorId);
+        PacketPtr pkt = new Packet(req, MemCmd::ReadReq);
+        pkt->dataStatic(buf);
+        mem->functionalAccess(pkt);
+
+        uint8_t original = buf[0];
+        uint8_t mask = 0;
+        int startBit = random_mt.random<int>(0, 8 - dramMultiBitCount);
+        for (int i = 0; i < dramMultiBitCount; i++) {
+            mask |= (1 << (startBit + i));
+        }
+        buf[0] = original ^ mask;
+        bitsFlipped = dramMultiBitCount;
+
+        pkt->cmd = MemCmd::WriteReq;
+        mem->functionalAccess(pkt);
+        delete pkt;
+
+        DPRINTF(FIM, "DRAM MBU(%d): addr=0x%016lx byte 0x%02x->0x%02x mask=0x%02x\n",
+                dramMultiBitCount, target, original, buf[0], mask);
+
+    } else if (model == "row") {
+        // Row hammer: corrupt multiple bytes in a DRAM row
+        Addr rowStart = (target / dramRowSize) * dramRowSize;
+        int corruptCount = random_mt.random<int>(1, 8);
+
+        for (int c = 0; c < corruptCount; c++) {
+            Addr addr = rowStart + random_mt.random<Addr>(0, dramRowSize - 1);
+            if (addr < start || addr >= start + size) continue;
+
+            uint8_t buf[1];
+            auto req = std::make_shared<Request>(addr, 1, 0, Request::funcRequestorId);
+            PacketPtr pkt = new Packet(req, MemCmd::ReadReq);
+            pkt->dataStatic(buf);
+            mem->functionalAccess(pkt);
+
+            int bit = random_mt.random<int>(0, 7);
+            buf[0] ^= (1 << bit);
+            bitsFlipped++;
+
+            pkt->cmd = MemCmd::WriteReq;
+            mem->functionalAccess(pkt);
+            delete pkt;
+        }
+
+        DPRINTF(FIM, "DRAM row hammer: row=0x%016lx, %d bytes corrupted\n",
+                rowStart, corruptCount);
+
+    } else if (model == "retention") {
+        // Retention error: random bits decay to 0
+        uint8_t buf[1];
+        auto req = std::make_shared<Request>(target, 1, 0, Request::funcRequestorId);
+        PacketPtr pkt = new Packet(req, MemCmd::ReadReq);
+        pkt->dataStatic(buf);
+        mem->functionalAccess(pkt);
+
+        uint8_t original = buf[0];
+        // Retention: random bits stuck at 0 (charge leakage)
+        int bit = random_mt.random<int>(0, 7);
+        buf[0] = original & ~(1 << bit);
+        bitsFlipped = (original != buf[0]) ? 1 : 0;
+
+        pkt->cmd = MemCmd::WriteReq;
+        mem->functionalAccess(pkt);
+        delete pkt;
+
+        DPRINTF(FIM, "DRAM retention: addr=0x%016lx byte 0x%02x->0x%02x (bit %d decayed)\n",
+                target, original, buf[0], bit);
+    }
+
+    // ECC simulation
+    if (dramEccEnabled && bitsFlipped > 0) {
+        if (eccDetects(bitsFlipped)) {
+            DPRINTF(FIM, "ECC %s %d-bit error at 0x%016lx\n",
+                    bitsFlipped <= 1 ? "CORRECTED" : "DETECTED", bitsFlipped, target);
+            // For 1-bit: ECC corrects it (undo the fault)
+            // For 2-bit: ECC detects (would trigger trap in real HW)
+            // For 3+: silent corruption (ECC missed it)
+            if (bitsFlipped == 1) {
+                // ECC corrected — mark as injected but note correction
+                inform("FIMController: ECC corrected 1-bit DRAM error at 0x%016lx", target);
+                injected = true;
+                stats.faultsInjected++;
+                stats.instrAtInjection = committedInsts;
+                stats.tickAtInjection = curTick();
+                writeReport(csprintf("dram_ecc_corrected[0x%016lx]", target), 0, 0);
+                return;
+            }
+        }
+    }
+
+    injected = true;
+    stats.faultsInjected++;
+    stats.instrAtInjection = committedInsts;
+    stats.tickAtInjection = curTick();
+
+    writeReport(csprintf("dram[0x%016lx,model=%s,bits=%d]", target, model, bitsFlipped),
+                0, bitsFlipped);
+}
+
+bool
+FIMController::eccDetects(int flipped_bits) const
+{
+    // SECDED (Single Error Correct, Double Error Detect)
+    // 1 bit: correctable
+    // 2 bits: detectable (but not correctable)
+    // 3+ bits: undetectable (silent corruption)
+    return flipped_bits <= 2;
+}
+
+/* ================================================================
+ * Permanent fault reapplication
+ *
+ * For permanent (stuck-at) faults, the mask is reapplied on every
+ * instruction commit. This models manufacturing defects or aging
+ * where a bit is permanently stuck.
+ * ================================================================ */
+
+void
+FIMController::reapplyPermanentFault()
+{
+    if (!permanentFaultState.active)
+        return;
+
+    if (permanentFaultState.targetType == "register") {
+        ThreadContext *tc = cpu->getContext(0);
+        RegId regId = permanentFaultState.isFloat
+            ? RiscvISA::floatRegClass[permanentFaultState.regIndex]
+            : RiscvISA::intRegClass[permanentFaultState.regIndex];
+
+        RegVal current = tc->getReg(regId);
+        RegVal forced = applyFaultModel(current, permanentFaultState.mask);
+
+        if (current != forced) {
+            tc->setReg(regId, forced);
+            DPRINTF(FIM, "Permanent fault reapplied: %s 0x%016lx -> 0x%016lx\n",
+                    permanentFaultState.targetName, current, forced);
+        }
+    }
+    // Cache and memory permanent faults would need additional state
+    // tracking (block address, memory offset) — future extension
+}
+
+/* ================================================================
+ * Post-execution state dump
+ *
+ * Writes a JSON file with observable state: registers, memory
+ * variables, and optionally dirty cache lines. Used for
+ * professional SDC classification beyond UART comparison.
+ * ================================================================ */
+
+void
+FIMController::dumpState() const
+{
+    if (stateDumpFile.empty())
+        return;
+
+    std::ofstream out(stateDumpFile);
+    if (!out.is_open()) {
+        warn("FIMController: cannot open state dump file '%s'",
+             stateDumpFile.c_str());
+        return;
+    }
+
+    ThreadContext *tc = cpu->getContext(0);
+
+    out << "{\n";
+
+    // Dump integer registers
+    if (dumpRegisters) {
+        out << "  \"registers\": {\n";
+        out << "    \"integer\": {\n";
+        for (int i = 0; i < 32; i++) {
+            RegId regId = RiscvISA::intRegClass[i];
+            RegVal val = tc->getReg(regId);
+            out << "      \"x" << i << "\": "
+                << "\"0x" << csprintf("%016lx", val) << "\"";
+            if (i < 31) out << ",";
+            out << "\n";
+        }
+        out << "    },\n";
+
+        out << "    \"float\": {\n";
+        for (int i = 0; i < 32; i++) {
+            RegId regId = RiscvISA::floatRegClass[i];
+            RegVal val = tc->getReg(regId);
+            out << "      \"f" << i << "\": "
+                << "\"0x" << csprintf("%016lx", val) << "\"";
+            if (i < 31) out << ",";
+            out << "\n";
+        }
+        out << "    }\n";
+        out << "  },\n";
+    }
+
+    // Dump observable variables (memory regions)
+    if (!observableAddrs.empty() && mem) {
+        out << "  \"variables\": {\n";
+        for (size_t v = 0; v < observableAddrs.size(); v++) {
+            Addr addr = observableAddrs[v];
+            uint64_t size = (v < observableSizes.size()) ?
+                            observableSizes[v] : 8;
+            std::string name = (v < observableNames.size()) ?
+                               observableNames[v] :
+                               csprintf("var_%d", v);
+
+            out << "    \"" << name << "\": {\n";
+            out << "      \"address\": \"0x"
+                << csprintf("%016lx", addr) << "\",\n";
+            out << "      \"size\": " << size << ",\n";
+            out << "      \"data\": [";
+
+            // Read memory via functional access
+            std::vector<uint8_t> buf(size);
+            for (uint64_t offset = 0; offset < size; offset++) {
+                auto req = std::make_shared<Request>(
+                    addr + offset, 1, 0, Request::funcRequestorId);
+                PacketPtr pkt = new Packet(req, MemCmd::ReadReq);
+                uint8_t byte;
+                pkt->dataStatic(&byte);
+                mem->functionalAccess(pkt);
+                buf[offset] = byte;
+                delete pkt;
+            }
+
+            for (uint64_t i = 0; i < size; i++) {
+                out << (int)buf[i];
+                if (i < size - 1) out << ", ";
+                // Line break every 32 bytes for readability
+                if (i > 0 && i % 32 == 31 && i < size - 1)
+                    out << "\n               ";
+            }
+            out << "]\n";
+            out << "    }";
+            if (v < observableAddrs.size() - 1) out << ",";
+            out << "\n";
+        }
+        out << "  },\n";
+    }
+
+    // Dump dirty cache lines
+    if (dumpCacheDirty && targetCache) {
+        BaseTags *cacheTags = targetCache->getTags();
+        out << "  \"cache_dirty\": [\n";
+        bool first = true;
+        cacheTags->forEachBlk([&](CacheBlk &blk) {
+            if (blk.isValid() && blk.isSet(CacheBlk::DirtyBit) && blk.data) {
+                if (!first) out << ",\n";
+                first = false;
+                unsigned blkSize = targetCache->getBlockSize();
+                out << "    {\"tag\": \"0x"
+                    << csprintf("%016lx", blk.getTag())
+                    << "\", \"set\": " << blk.getSet()
+                    << ", \"way\": " << blk.getWay()
+                    << ", \"data\": [";
+                for (unsigned i = 0; i < blkSize; i++) {
+                    out << (int)blk.data[i];
+                    if (i < blkSize - 1) out << ", ";
+                }
+                out << "]}";
+            }
+        });
+        out << "\n  ],\n";
+    }
+
+    // Metadata
+    out << "  \"metadata\": {\n";
+    out << "    \"tick\": " << curTick() << ",\n";
+    out << "    \"committed_instructions\": " << committedInsts << ",\n";
+    out << "    \"fault_injected\": " << (injected ? "true" : "false") << "\n";
+    out << "  }\n";
+    out << "}\n";
+
+    out.close();
+    DPRINTF(FIM, "State dump written to %s\n", stateDumpFile.c_str());
+}
+
+/* ================================================================
+ * Statistics
+ * ================================================================ */
+
+FIMController::FIMStats::FIMStats(FIMController *parent)
+    : statistics::Group(parent),
+      ADD_STAT(faultsInjected, statistics::units::Count::get(),
+               "Number of faults injected"),
+      ADD_STAT(instrAtInjection, statistics::units::Count::get(),
+               "Instruction count at injection"),
+      ADD_STAT(tickAtInjection, statistics::units::Tick::get(),
+               "Simulation tick at injection")
+{
+}
+
+} // namespace gem5
