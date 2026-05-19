@@ -329,17 +329,25 @@ build)
 
 # ── Golden run ────────────────────────────────────────────────────
 golden)
-    BENCH="${1:?Usage: fim-run golden <benchmark> [--arch riscv64]}"
+    BENCH="${1:?Usage: fim-run golden <benchmark> [--arch riscv64] [--simulator qemu|gem5]}"
     shift
     ARCH="riscv64"
+    GOLDEN_SIMULATOR=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --arch) ARCH="$2"; shift 2 ;;
+            --simulator) GOLDEN_SIMULATOR="$2"; shift 2 ;;
             *) shift ;;
         esac
     done
     BENCH_DIR="$USER_BASE/benchmarks/$BENCH"
-    ELF="$BENCH_DIR/build/${BENCH}_${ARCH}.elf"
+    # phase-restore: gem5 golden needs the SE-mode ELF; QEMU golden uses
+    # the bare-metal ELF. Pick the right one per backend.
+    if [ "$GOLDEN_SIMULATOR" = "gem5" ]; then
+        ELF="$BENCH_DIR/build/${BENCH}_${ARCH}_gem5.elf"
+    else
+        ELF="$BENCH_DIR/build/${BENCH}_${ARCH}.elf"
+    fi
     GOLDEN_DIR="$USER_BASE/golden/${BENCH}_${ARCH}"
 
     if [ ! -f "$ELF" ]; then
@@ -372,8 +380,26 @@ if locs:
     fi
     [ -f "$BENCH_DIR/fim.yaml" ] && GOLDEN_CMD="$GOLDEN_CMD --config $BENCH_DIR/fim.yaml"
 
+    # phase-restore: gem5 backend dispatch. Without --backend gem5
+    # run_golden.py defaults to QEMU and runs the gem5-SE ELF on
+    # bare-metal QEMU, producing 0 instructions + no checkpoint.
+    GEM5_GOLDEN_ENV=""
+    if [ "$GOLDEN_SIMULATOR" = "gem5" ]; then
+        : "${FIM_GEM5_BINARY:=~/nv-gem5/build/RISCV/gem5.opt}"
+        # gem5 was built inside the container against libpython3.10;
+        # FIM_GEM5_IMAGE switches GEM5Controller to docker_hostbin
+        # mode which bind-mounts the host gem5 dir into the container
+        # so libpython resolves at runtime.
+        : "${FIM_GEM5_IMAGE:=ghcr.io/gem5/ubuntu-22.04_all-dependencies:v23-0}"
+        : "${FIM_GEM5_LD_PATH:=~/nv-gem5/ext/dramsim3/DRAMsim3}"
+        GEM5_GOLDEN_ENV="FIM_GEM5_BINARY=$FIM_GEM5_BINARY FIM_GEM5_IMAGE=$FIM_GEM5_IMAGE FIM_GEM5_LD_PATH=$FIM_GEM5_LD_PATH"
+        GOLDEN_CMD="$GOLDEN_CMD --backend gem5"
+        GOLDEN_CMD="$GOLDEN_CMD --gem5-binary $FIM_GEM5_BINARY"
+        GOLDEN_CMD="$GOLDEN_CMD --gem5-config $FIM_ROOT/fim-gem5-integration/configs/fim_golden.py"
+    fi
+
     cd "$FIM_ROOT"
-    eval "$GOLDEN_CMD"
+    eval "env $GEM5_GOLDEN_ENV $GOLDEN_CMD"
     ;;
 
 # ── Campaign ──────────────────────────────────────────────────────
@@ -620,11 +646,13 @@ run)
     # Pass all args through
     ARGS="$@"
 
-    # Extract arch for path construction
+    # Extract arch + simulator for path construction and golden dispatch
     ARCH="riscv64"
+    SIMULATOR_FOR_GOLDEN=""
     prev=""
     for arg in "$@"; do
         if [ "$prev" = "--arch" ]; then ARCH="$arg"; fi
+        if [ "$prev" = "--simulator" ]; then SIMULATOR_FOR_GOLDEN="$arg"; fi
         prev="$arg"
     done
 
@@ -702,7 +730,11 @@ run)
 
     if [ "$GOLDEN_STALE" = true ]; then
         echo "── Running golden reference..."
-        "$0" golden "$BENCH" --arch "$ARCH"
+        if [ -n "$SIMULATOR_FOR_GOLDEN" ]; then
+            "$0" golden "$BENCH" --arch "$ARCH" --simulator "$SIMULATOR_FOR_GOLDEN"
+        else
+            "$0" golden "$BENCH" --arch "$ARCH"
+        fi
         echo "$SOURCE_HASH" > "$GOLDEN_HASH_FILE"
         echo ""
     fi
