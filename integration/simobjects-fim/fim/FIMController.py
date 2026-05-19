@@ -50,6 +50,17 @@ class FIMController(ProbeListenerObject):
     warmup_instructions = Param.UInt64(0,
         "Instructions to skip before counting (post-restore warmup)")
 
+    # --- Computation-window probes (phase-0.7) ---
+    # When non-zero, FIMController installs a RetiredInstsPC probe and
+    # snapshots committedInsts at the first commit at each address. The
+    # values are emitted in the injection report so the Python campaign
+    # layer can bound random draws to [fim_init, fim_exit] (the actual
+    # workload window, excluding loader / libc init / atexit).
+    fim_init_addr = Param.Addr(0,
+        "Address of fim_init symbol; 0 disables the probe")
+    fim_exit_addr = Param.Addr(0,
+        "Address of fim_exit symbol; 0 disables the probe")
+
     # --- DRAM fault parameters ---
     dram_error_model = Param.String("none",
         "DRAM error model: none, single_bit, multi_bit, row, retention")

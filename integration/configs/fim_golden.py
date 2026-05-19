@@ -36,6 +36,19 @@ def parse_args():
                         help="Directory for checkpoint output")
     parser.add_argument("--checkpoint-at-end", action="store_true",
                         help="Create checkpoint at program exit")
+    # Phase-0.7 — observable capture + computation-window anchors for
+    # golden runs. The golden needs an FIMController too (enabled=False
+    # so no injection happens) so dumpState produces the reference
+    # observable_state.json AND the fim_init / fim_exit committed-inst
+    # snapshots the campaign layer needs to bound random draws.
+    parser.add_argument("--state-dump", type=str, default="",
+                        help="Path to write JSON state dump (reference + anchors)")
+    parser.add_argument("--observable-vars", type=str, default="",
+                        help="Observable variables as name:addr:size,... (hex addrs)")
+    parser.add_argument("--fim-init-addr", type=lambda s: int(s, 0), default=0,
+                        help="VA of fim_init symbol (0 = disable probe)")
+    parser.add_argument("--fim-exit-addr", type=lambda s: int(s, 0), default=0,
+                        help="VA of fim_exit symbol (0 = disable probe)")
     return parser.parse_args()
 
 
@@ -55,6 +68,40 @@ def main():
     # Set max instructions if specified
     if args.max_insts > 0:
         cpu.max_insts_any_thread = args.max_insts
+
+    # Phase-0.7 — install FIMController in observation-only mode when
+    # the campaign layer asked for a state dump or window anchors.
+    # enabled=False keeps the injection path inactive; the probes
+    # still fire and dumpState() runs at exit.
+    if args.state_dump or args.fim_init_addr or args.fim_exit_addr:
+        obs_addrs, obs_sizes, obs_names = [], [], []
+        if args.observable_vars:
+            for var_spec in args.observable_vars.split(","):
+                parts = var_spec.strip().split(":")
+                if len(parts) == 3:
+                    obs_names.append(parts[0])
+                    obs_addrs.append(int(parts[1], 0))
+                    obs_sizes.append(int(parts[2], 0))
+        system.fim_controller = FIMController(
+            manager=cpu,
+            cpu=cpu,
+            fault_type="register",     # benign placeholder; not used
+            target_name="x0",          # benign placeholder; not used
+            fault_mask=0,
+            fault_model="bit_flip",
+            inject_at_instruction=0,
+            warmup_instructions=0,
+            enabled=False,             # OBSERVATION ONLY
+            output_file="",            # no injection report
+            state_dump_file=args.state_dump,
+            observable_addrs=obs_addrs,
+            observable_sizes=obs_sizes,
+            observable_names=obs_names,
+            dump_registers=bool(args.state_dump),
+            dump_cache_dirty=False,
+            fim_init_addr=args.fim_init_addr,
+            fim_exit_addr=args.fim_exit_addr,
+        )
 
     # Instantiate
     root = Root(full_system=False, system=system)

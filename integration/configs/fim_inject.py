@@ -82,6 +82,13 @@ def parse_args():
                         help="Observable variables as name:addr:size,... (hex addrs)")
     parser.add_argument("--dump-cache-dirty", action="store_true",
                         help="Include dirty cache lines in state dump")
+    # Phase-0.7 — computation-window anchors (fim_init / fim_exit PC).
+    # Resolved by the Python campaign layer from the ELF symbol table.
+    # 0 disables the probe.
+    parser.add_argument("--fim-init-addr", type=lambda s: int(s, 0), default=0,
+                        help="VA of fim_init symbol (0 = disable probe)")
+    parser.add_argument("--fim-exit-addr", type=lambda s: int(s, 0), default=0,
+                        help="VA of fim_exit symbol (0 = disable probe)")
 
     return parser.parse_args()
 
@@ -132,6 +139,8 @@ def main():
         observable_names=obs_names,
         dump_registers=bool(args.state_dump),
         dump_cache_dirty=args.dump_cache_dirty,
+        fim_init_addr=args.fim_init_addr,
+        fim_exit_addr=args.fim_exit_addr,
     )
 
     # Wire cache target if cache injection requested (includes ultra targets)

@@ -111,6 +111,10 @@ FIMController::FIMController(const Params &p)
       observableNames(p.observable_names),
       dumpRegisters(p.dump_registers),
       dumpCacheDirty(p.dump_cache_dirty),
+      fimInitAddr(p.fim_init_addr),
+      fimExitAddr(p.fim_exit_addr),
+      fimInitIcount(ICOUNT_UNSET),
+      fimExitIcount(ICOUNT_UNSET),
       committedInsts(0),
       injected(false),
       warmupComplete(warmupInstructions == 0),
@@ -196,15 +200,31 @@ FIMController::init()
 void
 FIMController::regProbeListeners()
 {
-    if (!enabled)
-        return;
+    // Injection probe — only install when fault injection is enabled.
+    // Observation-only mode (golden runs) skips this so the hot path
+    // stays minimal.
+    if (enabled) {
+        listeners.push_back(
+            new ProbeListenerArg<FIMController, uint64_t>(
+                this, "RetiredInsts", &FIMController::onInstCommit));
 
-    listeners.push_back(
-        new ProbeListenerArg<FIMController, uint64_t>(
-            this, "RetiredInsts", &FIMController::onInstCommit));
+        DPRINTF(FIM, "Registered RetiredInsts probe listener on CPU %s\n",
+                cpu->name());
+    }
 
-    DPRINTF(FIM, "Registered RetiredInsts probe listener on CPU %s\n",
-            cpu->name());
+    // Phase-0.7: PC probe is independent of `enabled`. Golden runs
+    // (enabled=False) still need fim_init / fim_exit committedInsts
+    // snapshots so the campaign layer can bound random draws.
+    // Install whenever at least one anchor address is configured.
+    if (fimInitAddr != 0 || fimExitAddr != 0) {
+        listeners.push_back(
+            new ProbeListenerArg<FIMController, Addr>(
+                this, "RetiredInstsPC", &FIMController::onInstCommitPC));
+        DPRINTF(FIM,
+                "Registered RetiredInstsPC probe (fim_init=0x%016lx, "
+                "fim_exit=0x%016lx) on CPU %s\n",
+                fimInitAddr, fimExitAddr, cpu->name());
+    }
 }
 
 void
@@ -264,6 +284,45 @@ FIMController::onInstCommit(const uint64_t &val)
         DPRINTF(FIM, "Injection trigger at instruction %lu (target=%lu)\n",
                 committedInsts, injectAtInstruction);
         injectFault();
+    }
+}
+
+/* ================================================================
+ * PC commit callback — computation-window probes (phase-0.7)
+ *
+ * Called on every committed instruction WITH ITS PC via the
+ * RetiredInstsPC probe point. Snapshots committedInsts the first
+ * time the PC equals fimInitAddr / fimExitAddr.
+ *
+ * Invariants (documented):
+ *   - First-hit wins. If fim_init is called twice (which the SE
+ *     stubs disallow but defensive code is cheap), only the first
+ *     icount is recorded — keeps the bound monotonic.
+ *   - This handler is a fast path. The PC match + ICOUNT_UNSET check
+ *     short-circuits on every other instruction, so the cost is one
+ *     compare per commit when the snapshot is already taken.
+ *   - Uses `committedInsts` (post-warmup count). Pre-warmup commits
+ *     don't reach this far in onInstCommit, but RetiredInstsPC fires
+ *     independently — guard explicitly.
+ * ================================================================ */
+
+void
+FIMController::onInstCommitPC(const Addr &pc)
+{
+    if (!warmupComplete)
+        return;
+
+    if (fimInitAddr != 0 && pc == fimInitAddr &&
+            fimInitIcount == ICOUNT_UNSET) {
+        fimInitIcount = committedInsts;
+        DPRINTF(FIM, "fim_init observed at committedInsts=%lu (pc=0x%016lx)\n",
+                fimInitIcount, pc);
+    }
+    if (fimExitAddr != 0 && pc == fimExitAddr &&
+            fimExitIcount == ICOUNT_UNSET) {
+        fimExitIcount = committedInsts;
+        DPRINTF(FIM, "fim_exit observed at committedInsts=%lu (pc=0x%016lx)\n",
+                fimExitIcount, pc);
     }
 }
 
@@ -433,15 +492,76 @@ FIMController::injectCacheFault()
 /* ================================================================
  * Memory fault injection
  *
- * Uses AbstractMemory's functional access to read a byte at a
- * random address within the memory range, corrupt it, and write
- * it back.
+ * Two modes, selected by the `targetName` parameter:
+ *
+ *   1. **Targeted mode** (default, phase-0.7): targetName is parsed as
+ *      a hex address (e.g. "0x7de68") — the VIRTUAL address of a known
+ *      observable variable in the simulated process. We use
+ *      SETranslatingPortProxy to walk the page table and corrupt that
+ *      exact byte. Pre-fix this branch did not exist; every memory
+ *      injection landed at a random DRAM byte, making every memory
+ *      campaign score 100% masked regardless of seed.
+ *
+ *   2. **Random-DRAM fallback**: when targetName is empty, the original
+ *      behaviour — pick a uniformly random byte in the full DRAM range
+ *      via AbstractMemory::functionalAccess and corrupt it. Useful for
+ *      "SEU anywhere in DRAM, what's the masked rate?" experiments.
+ *      Python-side faultlist validation (`_validate_faultspec_target`)
+ *      rejects garbage strings before they ever reach here, so anything
+ *      non-empty that lands in this function is guaranteed to parse.
  * ================================================================ */
 
 void
 FIMController::injectMemoryFault()
 {
-    // Get the memory address range
+    // Phase-0.7: targeted-mode dispatch via SETranslatingPortProxy.
+    // targetName is the hex address chosen by the Python faultlist
+    // generator (typically an offset inside an observable variable like
+    // `volatile uint64_t result[N]`).
+    if (!targetName.empty()) {
+        Addr target = 0;
+        try {
+            // stoull handles "0x"/"0X" prefix automatically with base=0.
+            target = static_cast<Addr>(std::stoull(targetName, nullptr, 0));
+        } catch (const std::exception &e) {
+            warn("FIMController: cannot parse memory targetName '%s' as "
+                 "an address (%s); skipping injection",
+                 targetName.c_str(), e.what());
+            return;
+        }
+
+        ThreadContext *tc = cpu->getContext(0);
+        SETranslatingPortProxy virt_mem(tc, SETranslatingPortProxy::Always);
+
+        // Single-byte RMW. The Python side chooses byte vs. word size
+        // by selecting the bit_position within the address; the C++
+        // side stays byte-granular for simplicity and parity with the
+        // random-DRAM branch below.
+        uint8_t original = 0;
+        virt_mem.readBlob(target, &original, 1);
+
+        uint8_t mask = static_cast<uint8_t>(faultMask & 0xFF);
+        uint8_t faulty = applyFaultModelByte(original, mask);
+        virt_mem.writeBlob(target, &faulty, 1);
+
+        DPRINTF(FIM, "Memory injection (targeted): vaddr=0x%016lx "
+                "original=0x%02x faulty=0x%02x mask=0x%02x "
+                "model=%s inst=%lu\n",
+                target, original, faulty, mask,
+                faultModel, committedInsts);
+
+        injected = true;
+        stats.faultsInjected++;
+        stats.instrAtInjection = committedInsts;
+        stats.tickAtInjection = curTick();
+
+        writeReport("mem[0x" + csprintf("%016lx", target) + "]",
+                    original, faulty);
+        return;
+    }
+
+    // Random-DRAM fallback — kept for backward compatibility with any
+    // workflow that wants "anywhere-in-DRAM" semantics.
     AddrRange range = mem->getAddrRange();
     Addr start = range.start();
     Addr size = range.size();
@@ -471,7 +591,7 @@ FIMController::injectMemoryFault()
     mem->functionalAccess(pkt);
     delete pkt;
 
-    DPRINTF(FIM, "Memory injection: addr=0x%016lx "
+    DPRINTF(FIM, "Memory injection (random fallback): paddr=0x%016lx "
             "original=0x%02x faulty=0x%02x mask=0x%02x "
             "model=%s inst=%lu\n",
             target, original, faulty, mask, faultModel, committedInsts);
@@ -545,7 +665,14 @@ FIMController::writeReport(const std::string &targetDesc,
         << "  \"instruction_count\": " << committedInsts << ",\n"
         << "  \"tick\": " << curTick() << ",\n"
         << "  \"warmup_instructions\": " << warmupInstructions << ",\n"
-        << "  \"inject_at_instruction\": " << injectAtInstruction << "\n"
+        << "  \"inject_at_instruction\": " << injectAtInstruction << ",\n"
+        // Phase-0.7: computation-window anchors. -1 (printed as a giant
+        // unsigned via UINT64_MAX) means "never observed" — Python uses
+        // this as the sentinel and falls back to stats.txt::numInsts.
+        // We emit them always, even when fimInit/ExitAddr were 0, so
+        // the JSON schema is stable across with/without-probe runs.
+        << "  \"fim_init_icount\": " << fimInitIcount << ",\n"
+        << "  \"fim_exit_icount\": " << fimExitIcount << "\n"
         << "}\n";
 
     out.close();
@@ -847,6 +974,15 @@ FIMController::dumpState() const
     ThreadContext *tc = cpu->getContext(0);
 
     out << "{\n";
+
+    // Phase-0.7: computation-window anchors. Emitted at the top of
+    // the dump so the Python golden-loader can read them without
+    // parsing the (potentially huge) registers/variables sections.
+    // UINT64_MAX sentinel = probe never fired (workload crashed or
+    // anchor address not configured).
+    out << "  \"fim_init_icount\": " << fimInitIcount << ",\n";
+    out << "  \"fim_exit_icount\": " << fimExitIcount << ",\n";
+    out << "  \"total_committed_insts\": " << committedInsts << ",\n";
 
     // Dump integer registers
     if (dumpRegisters) {

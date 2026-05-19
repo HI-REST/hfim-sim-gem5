@@ -69,13 +69,31 @@ class FIMController : public ProbeListenerObject
     const bool dumpRegisters;
     const bool dumpCacheDirty;
 
+    /* ---- Computation-window probes (fim_init / fim_exit anchors) ----
+     * When fimInitAddr / fimExitAddr are non-zero, FIMController installs
+     * a RetiredInstsPC probe that snapshots committedInsts on the first
+     * commit at each address. The values are emitted in the injection
+     * report so the Python campaign layer can bound random injection
+     * draws to [fim_init_icount, fim_exit_icount] — i.e. the workload's
+     * actual computation window, excluding loader + libc init + atexit.
+     *
+     * Sentinel UINT64_MAX = "never observed" (workload crashed, symbol
+     * absent, or addr param left at default 0). Python falls back to
+     * stats.txt::numInsts with a warning when this happens. */
+    const Addr fimInitAddr;
+    const Addr fimExitAddr;
+    uint64_t fimInitIcount;
+    uint64_t fimExitIcount;
+    static constexpr uint64_t ICOUNT_UNSET = UINT64_MAX;
+
     /* ---- Runtime state ---- */
     uint64_t committedInsts;
     bool injected;
     bool warmupComplete;
 
-    /* ---- Probe listener callback ---- */
+    /* ---- Probe listener callbacks ---- */
     void onInstCommit(const uint64_t &val);
+    void onInstCommitPC(const Addr &pc);
 
     /* ---- Injection methods ---- */
     void injectFault();
