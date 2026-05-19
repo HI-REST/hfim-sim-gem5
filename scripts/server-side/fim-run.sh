@@ -546,6 +546,17 @@ if os.path.exists(fim_yaml):
             # FIMController construction. Per-benchmark cpu_model
             # override is the cleanest knob.
             config['cpu_model'] = fim_cfg['cpu_model']
+        if 'cache_set' in fim_cfg:
+            # phase-1.1 - per-set/way targeting. CacheCampaign.__init__
+            # validates against the board's geometry; the gem5 controller
+            # forwards as --cache-set / --cache-way to fim_inject.py.
+            config['cache_set'] = fim_cfg['cache_set']
+        if 'cache_way' in fim_cfg:
+            config['cache_way'] = fim_cfg['cache_way']
+        if 'cache_level_sweep' in fim_cfg:
+            config['cache_level_sweep'] = fim_cfg['cache_level_sweep']
+        if 'board_spec' in fim_cfg:
+            config['board_spec'] = fim_cfg['board_spec']
 
 # Phase-0/1/2/4 — gem5 backend dispatch keys (only emitted when CLI flag set)
 # Legacy YAMLs (no --simulator flag) get no simulator_backend key →
