@@ -36,7 +36,7 @@ def parse_args():
                         help="Directory for checkpoint output")
     parser.add_argument("--checkpoint-at-end", action="store_true",
                         help="Create checkpoint at program exit")
-    # Phase-0.7 — observable capture + computation-window anchors for
+    # Phase-0.7 - observable capture + computation-window anchors for
     # golden runs. The golden needs an FIMController too (enabled=False
     # so no injection happens) so dumpState produces the reference
     # observable_state.json AND the fim_init / fim_exit committed-inst
@@ -69,7 +69,7 @@ def main():
     if args.max_insts > 0:
         cpu.max_insts_any_thread = args.max_insts
 
-    # Phase-0.7 — install FIMController in observation-only mode when
+    # Phase-0.7 - install FIMController in observation-only mode when
     # the campaign layer asked for a state dump or window anchors.
     # enabled=False keeps the injection path inactive; the probes
     # still fire and dumpState() runs at exit.

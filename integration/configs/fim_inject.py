@@ -82,7 +82,7 @@ def parse_args():
                         help="Observable variables as name:addr:size,... (hex addrs)")
     parser.add_argument("--dump-cache-dirty", action="store_true",
                         help="Include dirty cache lines in state dump")
-    # Phase-0.7 — computation-window anchors (fim_init / fim_exit PC).
+    # Phase-0.7 - computation-window anchors (fim_init / fim_exit PC).
     # Resolved by the Python campaign layer from the ELF symbol table.
     # 0 disables the probe.
     parser.add_argument("--fim-init-addr", type=lambda s: int(s, 0), default=0,
