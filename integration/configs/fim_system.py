@@ -103,7 +103,32 @@ def _build_mem_ctrl(args, mem_range):
                 "NVMainMemory SimObject not in this gem5 build. "
                 "Rebuild gem5 with `scons EXTRAS=/path/to/nv-NVmain ...`."
             )
-        ctrl.config = args.nvmain_config
+        # Inject StatsFile pointing into gem5's outdir so NVMainStats.log
+        # lands next to stats.txt. NVMain's gem5 glue (Simulators/gem5/
+        # nvmain_mem.cc:162) only opens its stats stream when the
+        # 'StatsFile' key is present in the config; without that NVMain
+        # accumulates stats internally but writes nothing to disk and
+        # phase-4.5 producer can't see any endurance data.
+        try:
+            import m5  # type: ignore
+            stats_path = m5.options.outdir + "/NVMainStats.log"
+            patched = m5.options.outdir + "/nvmain_runtime.config"
+            src_text = open(args.nvmain_config).read()
+            # Replace any existing StatsFile= or append if absent.
+            if "\nStatsFile " in src_text or src_text.startswith("StatsFile "):
+                lines = []
+                for line in src_text.splitlines():
+                    if line.startswith("StatsFile "):
+                        line = "StatsFile " + stats_path
+                    lines.append(line)
+                src_text = "\n".join(lines)
+            else:
+                src_text = src_text.rstrip() + "\nStatsFile " + stats_path + "\n"
+            with open(patched, "w") as fh:
+                fh.write(src_text)
+            ctrl.config = patched
+        except Exception:
+            ctrl.config = args.nvmain_config
         ctrl.range = mem_range
         return ctrl
 

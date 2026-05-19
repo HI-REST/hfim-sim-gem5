@@ -436,7 +436,16 @@ campaign)
                     *) DRAMSIM3_INI="$FIM_ROOT/$DRAMSIM3_INI" ;;
                 esac
                 shift 2 ;;
-            --nvmain-config) NVMAIN_CONFIG="$2"; shift 2 ;;
+            --nvmain-config)
+                NVMAIN_CONFIG="$2"
+                # Same FIM_ROOT-relative resolution as --dramsim3-ini so
+                # NVMain (which opens the config from gem5's CWD inside
+                # the container) can find it.
+                case "$NVMAIN_CONFIG" in
+                    /*) ;;
+                    *) NVMAIN_CONFIG="$FIM_ROOT/$NVMAIN_CONFIG" ;;
+                esac
+                shift 2 ;;
             --board) BOARD_SPEC="$2"; shift 2 ;;
             --cpu-model) CPU_MODEL="$2"; shift 2 ;;
             --mcpat-template)
