@@ -89,6 +89,20 @@ def parse_args():
                         help="VA of fim_init symbol (0 = disable probe)")
     parser.add_argument("--fim-exit-addr", type=lambda s: int(s, 0), default=0,
                         help="VA of fim_exit symbol (0 = disable probe)")
+    # phase-1.1 - per-set/way cache targeting. -1 = let C++ pick random
+    # (preserves phase-0.95 stub behaviour). The FIMController SimObject
+    # does not yet declare cache_set/cache_way Param fields, so these
+    # flags are accepted and logged but not yet propagated to C++.
+    # When the SimObject gains them, swap the warn() for actual
+    # FIMController(cache_set=..., cache_way=...) wiring at line 127.
+    parser.add_argument("--cache-set", type=int, default=-1,
+                        help="Target cache set index (-1 = random; "
+                             "currently accepted-but-ignored pending "
+                             "FIMController Param fields)")
+    parser.add_argument("--cache-way", type=int, default=-1,
+                        help="Target cache way index (-1 = random; "
+                             "currently accepted-but-ignored pending "
+                             "FIMController Param fields)")
 
     return parser.parse_args()
 
