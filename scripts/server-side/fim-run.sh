@@ -417,6 +417,7 @@ campaign)
     NVMAIN_CONFIG=""
     BOARD_SPEC=""
     MCPAT_TEMPLATE=""
+    CPU_MODEL=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --arch) ARCH="$2"; shift 2 ;;
@@ -437,6 +438,7 @@ campaign)
                 shift 2 ;;
             --nvmain-config) NVMAIN_CONFIG="$2"; shift 2 ;;
             --board) BOARD_SPEC="$2"; shift 2 ;;
+            --cpu-model) CPU_MODEL="$2"; shift 2 ;;
             --mcpat-template)
                 MCPAT_TEMPLATE="$2"
                 # Same FIM_ROOT-relative resolution as DRAMSIM3_INI so the
@@ -626,6 +628,8 @@ if '$MCPAT_TEMPLATE':
     config['mcpat_template'] = '$MCPAT_TEMPLATE'
     config.setdefault('mcpat_binary', '~/nv-gem5/build/mcpat/mcpat')
     config.setdefault('mcpat_translator', '$FIM_ROOT/scripts/gem5_to_mcpat.py')
+if '$CPU_MODEL':
+    config['cpu_model'] = '$CPU_MODEL'
 if '$BOARD_SPEC':
     config['board_spec'] = '$BOARD_SPEC'
 
