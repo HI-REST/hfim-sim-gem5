@@ -540,6 +540,12 @@ if os.path.exists(fim_yaml):
             config['injection_window_start'] = fim_cfg['injection_window_start']
         if 'injection_window_end' in fim_cfg:
             config['injection_window_end'] = fim_cfg['injection_window_end']
+        if 'cpu_model' in fim_cfg:
+            # phase-1.3 - tier-3 targets phys_reg/rename_map/rob/lsq
+            # require DerivO3CPU; default AtomicSimpleCPU fatals at
+            # FIMController construction. Per-benchmark cpu_model
+            # override is the cleanest knob.
+            config['cpu_model'] = fim_cfg['cpu_model']
 
 # Phase-0/1/2/4 — gem5 backend dispatch keys (only emitted when CLI flag set)
 # Legacy YAMLs (no --simulator flag) get no simulator_backend key →
