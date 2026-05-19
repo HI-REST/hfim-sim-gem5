@@ -416,6 +416,7 @@ campaign)
     DRAMSIM3_INI=""
     NVMAIN_CONFIG=""
     BOARD_SPEC=""
+    MCPAT_TEMPLATE=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --arch) ARCH="$2"; shift 2 ;;
@@ -436,6 +437,15 @@ campaign)
                 shift 2 ;;
             --nvmain-config) NVMAIN_CONFIG="$2"; shift 2 ;;
             --board) BOARD_SPEC="$2"; shift 2 ;;
+            --mcpat-template)
+                MCPAT_TEMPLATE="$2"
+                # Same FIM_ROOT-relative resolution as DRAMSIM3_INI so the
+                # gem5_to_mcpat translator can open the template from CWD.
+                case "$MCPAT_TEMPLATE" in
+                    /*) ;;
+                    *) MCPAT_TEMPLATE="$FIM_ROOT/$MCPAT_TEMPLATE" ;;
+                esac
+                shift 2 ;;
             *) shift ;;
         esac
     done
@@ -611,6 +621,11 @@ if '$DRAMSIM3_INI':
     config['dramsim3_ini'] = '$DRAMSIM3_INI'
 if '$NVMAIN_CONFIG':
     config['nvmain_config'] = '$NVMAIN_CONFIG'
+if '$MCPAT_TEMPLATE':
+    config['mcpat'] = True
+    config['mcpat_template'] = '$MCPAT_TEMPLATE'
+    config.setdefault('mcpat_binary', '~/nv-gem5/build/mcpat/mcpat')
+    config.setdefault('mcpat_translator', '$FIM_ROOT/scripts/gem5_to_mcpat.py')
 if '$BOARD_SPEC':
     config['board_spec'] = '$BOARD_SPEC'
 
