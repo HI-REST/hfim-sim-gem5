@@ -425,7 +425,15 @@ campaign)
             --seed) SEED="$2"; shift 2 ;;
             --simulator) SIMULATOR="$2"; shift 2 ;;
             --mem-backend) MEM_BACKEND="$2"; shift 2 ;;
-            --dramsim3-ini) DRAMSIM3_INI="$2"; shift 2 ;;
+            --dramsim3-ini)
+                DRAMSIM3_INI="$2"
+                # Resolve relative paths against FIM_ROOT so DRAMsim3 (which
+                # opens the file from its own CWD inside gem5) can find it.
+                case "$DRAMSIM3_INI" in
+                    /*) ;;
+                    *) DRAMSIM3_INI="$FIM_ROOT/$DRAMSIM3_INI" ;;
+                esac
+                shift 2 ;;
             --nvmain-config) NVMAIN_CONFIG="$2"; shift 2 ;;
             --board) BOARD_SPEC="$2"; shift 2 ;;
             *) shift ;;

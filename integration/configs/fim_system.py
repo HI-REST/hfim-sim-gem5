@@ -79,6 +79,16 @@ def _build_mem_ctrl(args, mem_range):
             )
         ctrl.configFile = args.dramsim3_ini
         ctrl.range = mem_range
+        # Point DRAMsim3's stats output at gem5's outdir so dramsim3.json
+        # lands next to stats.txt and the producer can read it back.
+        # Default filePath is the relative "ext/dramsim3/DRAMsim3/" which
+        # does not exist inside our containerized run; without this DRAMsim3
+        # falls back to CWD and emits no JSON.
+        try:
+            import m5  # type: ignore
+            ctrl.filePath = m5.options.outdir + "/"
+        except Exception:
+            pass
         return ctrl
 
     if backend == "nvmain":

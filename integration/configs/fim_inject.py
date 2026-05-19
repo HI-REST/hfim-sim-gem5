@@ -174,9 +174,14 @@ def main():
             print(f"WARNING: Cache level '{args.fault_target}' not found. "
                   f"Available: {list(cache_map.keys())}")
 
-    # Wire memory target if memory/DRAM injection or observable variables requested
+    # Wire memory target if memory/DRAM injection or observable variables requested.
+    # gem5_builtin MemCtrl exposes a `.dram` sub-object; DRAMsim3/NVMain are themselves
+    # the dram-level object. Pick whichever the configured backend exposes.
     if args.fault_type in ("memory", "dram") or args.observable_vars:
-        system.fim_controller.memory = system.mem_ctrl.dram
+        if hasattr(system.mem_ctrl, "dram"):
+            system.fim_controller.memory = system.mem_ctrl.dram
+        else:
+            system.fim_controller.memory = system.mem_ctrl
 
     # Instantiate (with checkpoint restore if specified)
     root = Root(full_system=False, system=system)
