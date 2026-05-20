@@ -743,8 +743,14 @@ run)
     SOURCE_HASH="${BENCH_HASH}:${FW_HASH}"
 
     # Build (build.sh has its own hash check, will skip if unchanged)
+    # Phase-4b: when --simulator gem5 is set, also build the SE-mode
+    # variant. Without this a fresh gem5 benchmark fails at "ELF not
+    # found: benchmarks/<bench>/build/<bench>_<arch>_gem5.elf".
     echo "── Building ${BENCH} for ${ARCH}..."
     bash "$FIM_ROOT/sdk/build.sh" "$BENCH_DIR" --arch "$ARCH"
+    if [ "$SIMULATOR_FOR_GOLDEN" = "gem5" ]; then
+        bash "$FIM_ROOT/sdk/build.sh" "$BENCH_DIR" --arch "$ARCH" --target gem5-se
+    fi
     echo ""
 
     # Golden — rerun if missing or source changed since last golden
