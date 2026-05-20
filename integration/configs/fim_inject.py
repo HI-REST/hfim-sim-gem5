@@ -70,6 +70,9 @@ def parse_args():
                         help="DRAM error model for fault-type=dram")
     parser.add_argument("--dram-mbu-count", type=int, default=2,
                         help="Number of bits for multi_bit DRAM model")
+    parser.add_argument("--dram-row-size", type=int, default=8192,
+                        help="DRAM row size in bytes for row-hammer model "
+                             "(phase-4d.2: required when --dram-error-model=row)")
     parser.add_argument("--dram-ecc", action="store_true",
                         help="Enable ECC simulation (SECDED)")
     parser.add_argument("--max-ticks", type=int, default=0,
@@ -144,6 +147,7 @@ def main():
         fault_persistence=args.fault_persistence,
         dram_error_model=args.dram_error_model,
         dram_multi_bit_count=args.dram_mbu_count,
+        dram_row_size=args.dram_row_size,
         dram_ecc_enabled=args.dram_ecc,
         enabled=True,
         output_file=args.injection_report,
