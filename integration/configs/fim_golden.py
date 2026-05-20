@@ -102,6 +102,16 @@ def main():
             fim_init_addr=args.fim_init_addr,
             fim_exit_addr=args.fim_exit_addr,
         )
+        # Phase-0.7b: wire FIMController to the DRAM so the observable
+        # variables block in state_dump.json is populated. Without this
+        # wiring `mem` is null, fim_controller.cc:1015 skips the
+        # variables block, and the bridge writes an empty
+        # observable_state.json. Mirror fim_inject.py:181.
+        if args.observable_vars:
+            if hasattr(system.mem_ctrl, "dram"):
+                system.fim_controller.memory = system.mem_ctrl.dram
+            else:
+                system.fim_controller.memory = system.mem_ctrl
 
     # Instantiate
     root = Root(full_system=False, system=system)
