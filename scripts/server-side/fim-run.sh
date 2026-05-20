@@ -348,7 +348,11 @@ golden)
     else
         ELF="$BENCH_DIR/build/${BENCH}_${ARCH}.elf"
     fi
-    GOLDEN_DIR="$USER_BASE/golden/${BENCH}_${ARCH}"
+    # phase-0.12: namespace by simulator so QEMU and gem5 goldens
+    # don't clobber each other. Default suffix is "qemu" when the
+    # flag is omitted (legacy QEMU behaviour).
+    GOLDEN_SIM_SUFFIX="${GOLDEN_SIMULATOR:-qemu}"
+    GOLDEN_DIR="$USER_BASE/golden/${BENCH}_${ARCH}_${GOLDEN_SIM_SUFFIX}"
 
     if [ ! -f "$ELF" ]; then
         echo "ELF not found, building first..."
@@ -363,7 +367,9 @@ golden)
     fi
 
     GOLDEN_CMD="$FIM_ROOT/.venv/bin/python3 -m fim.scripts.run_golden"
-    GOLDEN_CMD="$GOLDEN_CMD ${BENCH}_${ARCH} --elf $ELF --timeout $TIMEOUT"
+    # phase-0.12: pass the suffixed name so run_golden creates the
+    # backend-namespaced dir (golden/${BENCH}_${ARCH}_${SIM}/).
+    GOLDEN_CMD="$GOLDEN_CMD ${BENCH}_${ARCH}_${GOLDEN_SIM_SUFFIX} --elf $ELF --timeout $TIMEOUT"
     GOLDEN_CMD="$GOLDEN_CMD --output-dir $(dirname $GOLDEN_DIR)"
     # Only pass checkpoints if explicitly set in fim.yaml
     if [ -f "$BENCH_DIR/fim.yaml" ]; then
@@ -477,7 +483,10 @@ campaign)
     else
         ELF="$BENCH_DIR/build/${BENCH}_${ARCH}.elf"
     fi
-    GOLDEN="$USER_BASE/golden/${BENCH}_${ARCH}"
+    # phase-0.12: namespace by simulator (default "qemu" preserves
+    # legacy path semantics for invocations without --simulator).
+    GOLDEN_SIM_SUFFIX="${SIMULATOR:-qemu}"
+    GOLDEN="$USER_BASE/golden/${BENCH}_${ARCH}_${GOLDEN_SIM_SUFFIX}"
 
     # Read timeout and injection_mode from fim.yaml
     TIMEOUT=120
@@ -705,7 +714,9 @@ run)
 
     BENCH_DIR="$USER_BASE/benchmarks/$BENCH"
     ELF="$BENCH_DIR/build/${BENCH}_${ARCH}.elf"
-    GOLDEN="$USER_BASE/golden/${BENCH}_${ARCH}"
+    # phase-0.12: SIMULATOR_FOR_GOLDEN was scanned out of $@ above.
+    GOLDEN_SIM_SUFFIX="${SIMULATOR_FOR_GOLDEN:-qemu}"
+    GOLDEN="$USER_BASE/golden/${BENCH}_${ARCH}_${GOLDEN_SIM_SUFFIX}"
 
     if [ ! -d "$BENCH_DIR" ]; then
         echo "Error: benchmark '$BENCH' not found"
