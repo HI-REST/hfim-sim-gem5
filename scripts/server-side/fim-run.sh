@@ -612,6 +612,17 @@ if os.path.exists(fim_yaml):
             config['cache_level_sweep'] = fim_cfg['cache_level_sweep']
         if 'board_spec' in fim_cfg:
             config['board_spec'] = fim_cfg['board_spec']
+        # Phase-1.4: multi-bit fault count.
+        if 'multi_bit_count' in fim_cfg:
+            config['multi_bit_count'] = fim_cfg['multi_bit_count']
+        # Phase-4d: DRAM physics fault model + parameters.
+        for k in ('dram_error_model', 'dram_multi_bit_count',
+                  'dram_row_size', 'dram_ecc_enabled'):
+            if k in fim_cfg:
+                config[k] = fim_cfg[k]
+        # Phase-0.10: fault persistence (transient vs permanent).
+        if 'fault_persistence' in fim_cfg:
+            config['fault_persistence'] = fim_cfg['fault_persistence']
 
 # Phase-0/1/2/4 — gem5 backend dispatch keys (only emitted when CLI flag set)
 # Legacy YAMLs (no --simulator flag) get no simulator_backend key →
