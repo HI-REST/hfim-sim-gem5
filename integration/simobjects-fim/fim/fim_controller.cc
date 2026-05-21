@@ -582,6 +582,17 @@ FIMController::injectMemoryFault()
 
     // Random-DRAM fallback — kept for backward compatibility with any
     // workflow that wants "anywhere-in-DRAM" semantics.
+    // Phase-0.7a.B A0.7.9: re-seed random_mt with the per-injection
+    // anchor (injectAtInstruction) so different rows in a single
+    // campaign pick distinct addresses. Without this, every gem5
+    // subprocess starts with the same seed and every random-DRAM
+    // injection lands on the identical byte - making the
+    // "anywhere-in-DRAM" semantics a lie. The campaign-layer
+    // faultlist already varies inject_at_instr per row using the
+    // Python PRNG seeded by fim.yaml, so this gives us per-row
+    // address variation without exposing a new CLI flag.
+    random_mt.init(static_cast<uint32_t>(injectAtInstruction));
+
     AddrRange range = mem->getAddrRange();
     Addr start = range.start();
     Addr size = range.size();

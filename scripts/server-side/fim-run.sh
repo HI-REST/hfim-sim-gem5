@@ -632,6 +632,9 @@ if os.path.exists(fim_yaml):
         # Phase-0.10: fault persistence (transient vs permanent).
         if 'fault_persistence' in fim_cfg:
             config['fault_persistence'] = fim_cfg['fault_persistence']
+        # Phase-0.7a.B A0.7.9: random-DRAM fallback opt-in.
+        if 'memory_random_fallback' in fim_cfg:
+            config['memory_random_fallback'] = fim_cfg['memory_random_fallback']
 
 # Phase-0/1/2/4 — gem5 backend dispatch keys (only emitted when CLI flag set)
 # Legacy YAMLs (no --simulator flag) get no simulator_backend key →
