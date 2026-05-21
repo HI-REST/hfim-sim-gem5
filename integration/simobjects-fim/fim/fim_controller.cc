@@ -301,27 +301,40 @@ FIMController::onInstCommit(const uint64_t &val)
  *   - This handler is a fast path. The PC match + ICOUNT_UNSET check
  *     short-circuits on every other instruction, so the cost is one
  *     compare per commit when the snapshot is already taken.
- *   - Uses `committedInsts` (post-warmup count). Pre-warmup commits
- *     don't reach this far in onInstCommit, but RetiredInstsPC fires
- *     independently — guard explicitly.
+ *   - Reads BaseCPU::baseStats.numInsts.value() (gem5's stock commit
+ *     counter) at probe time. Phase-0.7c rewrite (2026-05-21): the
+ *     prior implementation read FIMController::committedInsts, but
+ *     that counter is only mutated inside onInstCommit, which is
+ *     gated on enabled=true. Golden runs (enabled=false) never
+ *     installed onInstCommit, so committedInsts stayed at 0 forever
+ *     and every fim_init / fim_exit snapshot recorded 0. The same
+ *     enabled-gating left warmupComplete stuck at false in golden
+ *     mode, short-circuiting this handler before it could even read
+ *     the counter. Dropping the warmup guard + reading the CPU stat
+ *     decouples the observability path from the injection state
+ *     machine. See plans/phases/phase-0.7c-pc-probe-harvest/SPEC.md.
  * ================================================================ */
 
 void
 FIMController::onInstCommitPC(const Addr &pc)
 {
-    if (!warmupComplete)
-        return;
+    // Phase-0.7c: removed the `if (!warmupComplete) return;` guard.
+    // warmupComplete is only flipped inside onInstCommit, which is
+    // not installed for golden runs. The PC probe is observability-
+    // only - it must fire regardless of injection state.
+
+    const uint64_t now = cpu->baseStats.numInsts.value();
 
     if (fimInitAddr != 0 && pc == fimInitAddr &&
             fimInitIcount == ICOUNT_UNSET) {
-        fimInitIcount = committedInsts;
-        DPRINTF(FIM, "fim_init observed at committedInsts=%lu (pc=0x%016lx)\n",
+        fimInitIcount = now;
+        DPRINTF(FIM, "fim_init observed at numInsts=%lu (pc=0x%016lx)\n",
                 fimInitIcount, pc);
     }
     if (fimExitAddr != 0 && pc == fimExitAddr &&
             fimExitIcount == ICOUNT_UNSET) {
-        fimExitIcount = committedInsts;
-        DPRINTF(FIM, "fim_exit observed at committedInsts=%lu (pc=0x%016lx)\n",
+        fimExitIcount = now;
+        DPRINTF(FIM, "fim_exit observed at numInsts=%lu (pc=0x%016lx)\n",
                 fimExitIcount, pc);
     }
 }
@@ -989,7 +1002,12 @@ FIMController::dumpState() const
     // anchor address not configured).
     out << "  \"fim_init_icount\": " << fimInitIcount << ",\n";
     out << "  \"fim_exit_icount\": " << fimExitIcount << ",\n";
-    out << "  \"total_committed_insts\": " << committedInsts << ",\n";
+    // Phase-0.7c: emit gem5's stock commit counter, not the
+    // injection-gated FIMController::committedInsts (which stays
+    // at 0 in golden mode for the same enabled-gating reason that
+    // broke the PC probe — see onInstCommitPC docblock).
+    out << "  \"total_committed_insts\": "
+        << cpu->baseStats.numInsts.value() << ",\n";
 
     // Dump integer registers
     if (dumpRegisters) {
@@ -1089,7 +1107,9 @@ FIMController::dumpState() const
     // Metadata
     out << "  \"metadata\": {\n";
     out << "    \"tick\": " << curTick() << ",\n";
-    out << "    \"committed_instructions\": " << committedInsts << ",\n";
+    // Phase-0.7c: stock CPU counter, not the injection-gated one.
+    out << "    \"committed_instructions\": "
+        << cpu->baseStats.numInsts.value() << ",\n";
     out << "    \"fault_injected\": " << (injected ? "true" : "false") << "\n";
     out << "  }\n";
     out << "}\n";
