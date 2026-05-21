@@ -533,21 +533,28 @@ FIMController::injectMemoryFault()
         ThreadContext *tc = cpu->getContext(0);
         SETranslatingPortProxy virt_mem(tc, SETranslatingPortProxy::Always);
 
-        // Single-byte RMW. The Python side chooses byte vs. word size
-        // by selecting the bit_position within the address; the C++
-        // side stays byte-granular for simplicity and parity with the
-        // random-DRAM branch below.
-        uint8_t original = 0;
-        virt_mem.readBlob(target, &original, 1);
+        // phase-1.5 skip-recovery: 8-byte RMW so any bit position in
+        // [0..63] from faultMask actually flips a physical bit. The
+        // earlier 1-byte version (silicon-pure: one cell) made bits
+        // >= 8 produce a zero-mask byte write and the campaign
+        // looked masked for purely artefactual reasons. The 8-byte
+        // RMW lets the Python faultlist (which picks bit_position in
+        // [0..63]) flip the chosen bit anywhere in the surrounding
+        // uint64, which is what downstream comparators see.
+        uint8_t buf[8] = {0};
+        virt_mem.readBlob(target, buf, 8);
+        uint64_t original = 0;
+        for (int i = 0; i < 8; i++) original |= ((uint64_t)buf[i]) << (i * 8);
 
-        uint8_t mask = static_cast<uint8_t>(faultMask & 0xFF);
-        uint8_t faulty = applyFaultModelByte(original, mask);
-        virt_mem.writeBlob(target, &faulty, 1);
+        uint64_t faulty = applyFaultModel(original, faultMask);
+
+        for (int i = 0; i < 8; i++) buf[i] = (uint8_t)((faulty >> (i * 8)) & 0xFF);
+        virt_mem.writeBlob(target, buf, 8);
 
         DPRINTF(FIM, "Memory injection (targeted): vaddr=0x%016lx "
-                "original=0x%02x faulty=0x%02x mask=0x%02x "
+                "original=0x%016lx faulty=0x%016lx mask=0x%016lx "
                 "model=%s inst=%lu\n",
-                target, original, faulty, mask,
+                target, original, faulty, faultMask,
                 faultModel, committedInsts);
 
         injected = true;
