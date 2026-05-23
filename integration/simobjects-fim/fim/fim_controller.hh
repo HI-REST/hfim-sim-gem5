@@ -56,6 +56,15 @@ class FIMController : public ProbeListenerObject
     const int dramMultiBitCount;
     const int dramRowSize;
     const bool dramEccEnabled;
+    // Phase-13: cache ECC opt-in. Default off (Param default = false) so
+    // ECC-off cache campaigns stay reproducible against pre-phase-13 runs.
+    const bool cacheEccEnabled;
+    const std::string cacheEccScope;
+    // Phase-13c: check-bit injection flag, forwarded to BaseCache's
+    // registerFimEccFault as is_check_bit.
+    const bool checkBitFault;
+    // Phase-13e: per-level ECC policy. Empty = inherit cacheEccEnabled.
+    const std::string cacheEccPolicy;
 
     const bool enabled;
     const bool permanentFault;

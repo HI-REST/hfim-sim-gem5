@@ -839,6 +839,11 @@ BaseCache::cmpAndSwap(CacheBlk *blk, PacketPtr pkt)
         std::memcpy(blk_data, &overwrite_val, pkt->getSize());
         blk->setCoherenceBits(CacheBlk::DirtyBit);
 
+        // Phase-13b bug #2 (cmpAndSwap write half): scrub the shadow
+        // map after the conditional store lands. Same semantics as
+        // any other blk->data mutator.
+        handleFimEccWriteScrub(regenerateBlkAddr(blk));
+
         if (ppDataUpdate->hasListeners()) {
             data_update.newData = std::vector<uint64_t>(blk->data,
                 blk->data + (blkSize / sizeof(uint64_t)));
@@ -1119,8 +1124,24 @@ BaseCache::satisfyRequest(PacketPtr pkt, CacheBlk *blk, bool, bool)
             uint8_t *blk_data = blk->data + offset;
             pkt->setData(blk_data);
 
+            // Phase-13b bug #2: AMO is a read-then-write. The READ side
+            // runs against the (possibly corrupted) data we just copied
+            // into the packet; the ECC decoder fires here, before the
+            // AMO callback overwrites the byte. The WRITE side scrubs
+            // the shadow map after the callback runs - same silicon
+            // semantics as a normal store.
+            Addr fim_amo_addr = regenerateBlkAddr(blk);
+            auto fim_amo_it = fimEccFaultMap.find(fim_amo_addr);
+            if (fim_amo_it != fimEccFaultMap.end()) {
+                applyFimEccDecode(pkt, blk, fim_amo_it->second);
+            }
+
             // execute AMO operation
             (*(pkt->getAtomicOp()))(blk_data);
+
+            // Phase-13b bug #2 (write half): scrub after the atomic
+            // op writes blk_data.
+            handleFimEccWriteScrub(fim_amo_addr);
 
             // Inform of this block's data contents update
             if (ppDataUpdate->hasListeners()) {
@@ -1143,6 +1164,10 @@ BaseCache::satisfyRequest(PacketPtr pkt, CacheBlk *blk, bool, bool)
         // Write or WriteLine at the first cache with block in writable state
         if (blk->checkWrite(pkt)) {
             updateBlockData(blk, pkt, true);
+            // Phase-13b bug #1: any write to the block scrubs the
+            // shadow-map record. SECDED regenerates check bits over
+            // the whole granule on any write; latent SEU is gone.
+            handleFimEccWriteScrub(regenerateBlkAddr(blk));
         }
         // Always mark the line as dirty (and thus transition to the
         // Modified state) even if we are a failed StoreCond so we
@@ -1158,6 +1183,16 @@ BaseCache::satisfyRequest(PacketPtr pkt, CacheBlk *blk, bool, bool)
         // all read responses have a data payload
         assert(pkt->hasRespData());
         pkt->setDataFromBlock(blk->data, blkSize);
+
+        // Phase-13b: shadow-map ECC decode. If the block carries a FIM
+        // ECC fault record, run the oracle against the packet data.
+        // The cache array stays untouched; the response is what flows
+        // downstream (silicon-faithful: sense-amp -> ECC -> bus).
+        Addr fim_blk_addr = regenerateBlkAddr(blk);
+        auto fim_it = fimEccFaultMap.find(fim_blk_addr);
+        if (fim_it != fimEccFaultMap.end()) {
+            applyFimEccDecode(pkt, blk, fim_it->second);
+        }
     } else if (pkt->isUpgrade()) {
         // sanity check
         assert(!pkt->hasSharers());
@@ -1368,6 +1403,9 @@ BaseCache::access(PacketPtr pkt, CacheBlk *&blk, Cycles &lat,
         assert(!pkt->needsResponse());
 
         updateBlockData(blk, pkt, has_old_data);
+        // Phase-13b bug #3: incoming writeback overwrites blk->data;
+        // scrub any latent fault record.
+        handleFimEccWriteScrub(regenerateBlkAddr(blk));
         DPRINTF(Cache, "%s new state is %s\n", __func__, blk->print());
         incHitCount(pkt);
 
@@ -1443,6 +1481,9 @@ BaseCache::access(PacketPtr pkt, CacheBlk *&blk, Cycles &lat,
         assert(!pkt->needsResponse());
 
         updateBlockData(blk, pkt, has_old_data);
+        // Phase-13b bug #3: incoming WriteClean overwrites blk->data;
+        // scrub any latent fault record.
+        handleFimEccWriteScrub(regenerateBlkAddr(blk));
         DPRINTF(Cache, "%s new state is %s\n", __func__, blk->print());
 
         incHitCount(pkt);
@@ -1596,6 +1637,12 @@ BaseCache::handleFill(PacketPtr pkt, CacheBlk *blk, PacketList &writebacks,
         assert(pkt->getSize() == blkSize);
 
         updateBlockData(blk, pkt, has_old_data);
+        // Phase-13b bug #3: fill from below overwrites blk->data.
+        // If a fault was registered before the line was refetched
+        // (e.g. inject -> evict -> miss -> fill), the record is now
+        // stale; scrub it. Silicon: fresh SRAM cell + fresh check
+        // bits, no latent SEU.
+        handleFimEccWriteScrub(regenerateBlkAddr(blk));
     }
     // The block will be ready when the payload arrives and the fill is done
     blk->setWhenReady(clockEdge(fillLatency) + pkt->headerDelay +
@@ -1664,6 +1711,15 @@ BaseCache::allocateBlock(const PacketPtr pkt, PacketList &writebacks)
 void
 BaseCache::invalidateBlock(CacheBlk *blk)
 {
+    // Phase-13b: clean-eviction hook. If a FIM ECC fault record is
+    // still present here, the dirty path (writebackBlk) did NOT clear
+    // it - meaning this is a clean eviction. Emit latent_clean.
+    // Dirty evictions hit the writebackBlk hook first and remove the
+    // record there.
+    if (blk->isValid()) {
+        handleFimEccEviction(regenerateBlkAddr(blk), /*dirty=*/false);
+    }
+
     // If block is still marked as prefetched, then it hasn't been used
     if (blk->wasPrefetched()) {
         prefetcher->prefetchUnused();
@@ -1729,6 +1785,14 @@ BaseCache::writebackBlk(CacheBlk *blk)
     blk->clearCoherenceBits(CacheBlk::DirtyBit);
 
     pkt->allocate();
+
+    // Phase-13b: dirty writeback eviction. If the block carries a FIM
+    // ECC fault record that was never read, emit a latent_dirty marker.
+    // The corrupted bytes still ship downstream (Liu et al. 2022:
+    // writeback path does NOT re-check ECC; this is the propagation
+    // channel by which L1 faults reach L2/DRAM with stale check bits).
+    handleFimEccEviction(regenerateBlkAddr(blk), /*dirty=*/true);
+
     pkt->setDataFromBlock(blk->data, blkSize);
 
     // When a block is compressed, it must first be decompressed before being
@@ -2742,6 +2806,267 @@ WriteAllocator::updateMode(Addr write_addr, unsigned write_size,
         resetDelay(blk_addr);
     }
     nextAddr = write_addr + write_size;
+}
+
+// ----------------------------------------------------------------------
+// Phase-13b: FIM ECC shadow-map implementation.
+//
+// Design references:
+//   plans/phases/phase-13b-cache-ecc-on-read/SPEC.md
+//   plans/phases/phase-13b-cache-ecc-on-read/RESEARCH_BRIEF.md
+// ----------------------------------------------------------------------
+
+void
+BaseCache::registerFimEccFault(Addr blkAddr, unsigned byte_offset,
+                               uint8_t bit_mask, bool is_check_bit,
+                               bool dirty_at_injection,
+                               bool ecc_enabled,
+                               const std::string &scope,
+                               const std::string &policy)
+{
+    FimEccFaultRecord rec;
+    rec.byte_offset = byte_offset;
+    rec.bit_mask = bit_mask;
+    rec.is_check_bit = is_check_bit;
+    rec.dirty_at_injection = dirty_at_injection;
+    rec.ecc_enabled = ecc_enabled;
+    rec.scope = scope;
+    rec.policy = policy;
+    rec.read_after_injection = false;
+    fimEccFaultMap[blkAddr] = rec;
+    // Phase-13b: inform() so the Python producer sees the registration
+    // event in gem5_stderr.log without requiring --debug-flags=Cache.
+    inform("FIM-ECC registered blkAddr=0x%llx offset=%u mask=0x%02x "
+           "is_check_bit=%d ecc_enabled=%d",
+           (unsigned long long)blkAddr, byte_offset, bit_mask,
+           (int)is_check_bit, (int)ecc_enabled);
+}
+
+bool
+BaseCache::applyFimEccDecode(PacketPtr pkt, CacheBlk *blk,
+                             FimEccFaultRecord &rec)
+{
+    // Operate on the PACKET data, never on blk->data. The cache
+    // array may hold the corrupted byte forever; the decoder output
+    // is what propagates downstream.
+    uint8_t *pkt_data = pkt->getPtr<uint8_t>();
+    if (pkt_data == nullptr) {
+        return false;
+    }
+
+    // Bound the byte we touch within the packet payload, not just
+    // the block - packet may be a sub-block read.
+    unsigned pkt_size = pkt->getSize();
+    unsigned pkt_offset = pkt->getOffset(blkSize);
+    if (rec.byte_offset < pkt_offset ||
+        rec.byte_offset >= pkt_offset + pkt_size) {
+        // Fault byte not in this packet's window. Treat as if the
+        // read missed the fault: do not mark read_after_injection.
+        return false;
+    }
+    unsigned local_off = rec.byte_offset - pkt_offset;
+
+    // Count flipped bits in the recorded mask. Single byte granule.
+    int bits = 0;
+    for (int b = 0; b < 8; b++) {
+        if (rec.bit_mask & (1 << b)) bits++;
+    }
+
+    rec.read_after_injection = true;
+
+    // Phase-13e: per-level policy overrides ecc_enabled when set.
+    // Default ("" or absent) = use ecc_enabled global (13b shape).
+    bool effective_ecc_on = rec.ecc_enabled;
+    bool policy_parity = false;
+    if (rec.policy == "none") {
+        effective_ecc_on = false;
+    } else if (rec.policy == "parity") {
+        effective_ecc_on = true;
+        policy_parity = true;
+    } else if (rec.policy == "secded") {
+        effective_ecc_on = true;
+    }
+    // "" (empty) falls through to the existing ecc_enabled semantics.
+
+    if (!effective_ecc_on) {
+        // ECC disabled: the recorded corruption lands in the response
+        // (replicates pre-13a corruption-on-read behaviour). No
+        // syndrome decision is made. Check-bit faults in this mode
+        // have no effect (ECC isn't engaged) - skip the mutation.
+        if (rec.is_check_bit) {
+            inform("FIM-ECC ecc_off_checkbit offset=%u mask=0x%02x "
+                   "(no-op: check bits inert without ECC)",
+                   rec.byte_offset, rec.bit_mask);
+            return true;
+        }
+        inform("FIM-ECC ecc_off bits=%d offset=%u mask=0x%02x",
+               bits, rec.byte_offset, rec.bit_mask);
+        pkt_data[local_off] ^= rec.bit_mask;
+        return true;
+    }
+
+    // Phase-13e: parity-only policy. Detects odd-bit faults
+    // (signature is non-zero parity); cannot correct. Even-bit
+    // faults are silent because the parity bit stays correct.
+    if (policy_parity && !rec.is_check_bit) {
+        if ((bits & 1) == 1) {
+            inform("FIM-ECC parity_detected bits=%d offset=%u "
+                   "mask=0x%02x", bits, rec.byte_offset, rec.bit_mask);
+            pkt->setBadAddress();
+            pkt_data[local_off] ^= rec.bit_mask;
+            return true;
+        }
+        // Even bit count: silent (parity bit unchanged).
+        inform("FIM-ECC parity_silent bits=%d offset=%u mask=0x%02x",
+               bits, rec.byte_offset, rec.bit_mask);
+        pkt_data[local_off] ^= rec.bit_mask;
+        return true;
+    }
+    if (policy_parity && rec.is_check_bit) {
+        // Check-bit fault on parity-protected array: the parity bit
+        // is the only check bit. A flip means every read sees a
+        // false-DUE on the (clean) data byte.
+        inform("FIM-ECC parity_check_false_due offset=%u mask=0x%02x",
+               rec.byte_offset, rec.bit_mask);
+        pkt->setBadAddress();
+        return true;
+    }
+
+    // ECC enabled. SECDED: 1-bit corrects, 2-bit detects, 3+ silent.
+    if (rec.is_check_bit) {
+        // Phase-13c: check-bit fault. The data byte is clean; the
+        // check bits stored alongside are corrupted. The decoder
+        // computes a syndrome that points at the WRONG data position.
+        // SECDED semantics on the syndrome:
+        //   1 check bit flipped -> syndrome points at a valid data
+        //     position -> decoder miscorrects that bit. False-correct.
+        //     Outcome: ecc_false_correct (SDC, but distinguishable
+        //     from a true 3+ bit silent SDC).
+        //   2 check bits flipped -> syndrome maps to detectable-but-
+        //     uncorrectable pattern. False-DUE. Outcome: detected.
+        //   3+ check bits -> syndrome aliases unpredictably; we
+        //     model as silent (decoder may declare clean or wrong).
+        if (bits == 1) {
+            // Pick a deterministic "miscorrected" data bit from the
+            // record + block address so the result is reproducible.
+            // Real Hamming(72,64) syndromes map check-bit positions
+            // to data-bit positions via a parity matrix; we model
+            // the cardinal effect (one data bit flipped) without
+            // claiming any specific Hamming code.
+            uint8_t pseudo_pos =
+                static_cast<uint8_t>((rec.byte_offset + rec.bit_mask) & 0x07);
+            uint8_t miscorrect_mask = static_cast<uint8_t>(1 << pseudo_pos);
+            pkt_data[local_off] ^= miscorrect_mask;
+            inform("FIM-ECC false_correct offset=%u check_mask=0x%02x "
+                   "miscorrect_mask=0x%02x",
+                   rec.byte_offset, rec.bit_mask, miscorrect_mask);
+            return true;
+        }
+        if (bits == 2) {
+            inform("FIM-ECC false_due offset=%u check_mask=0x%02x",
+                   rec.byte_offset, rec.bit_mask);
+            pkt->setBadAddress();
+            return true;
+        }
+        // 3+ check bits: silent (alias). No data mutation; classifier
+        // sees masked unless the workload reads dependent data.
+        inform("FIM-ECC checkbit_silent bits=%d offset=%u mask=0x%02x",
+               bits, rec.byte_offset, rec.bit_mask);
+        return true;
+    }
+
+    if (bits == 1) {
+        // SECDED corrected: leave the packet data UNCHANGED (the
+        // decoder hands the CPU the clean value). The byte stays
+        // corrupted in blk->data; a future write or eviction clears it.
+        // Use inform() (not DPRINTF) so the Python producer can parse
+        // the verdict from gem5_stderr.log without --debug-flags=Cache.
+        inform("FIM-ECC corrected bits=1 offset=%u mask=0x%02x",
+               rec.byte_offset, rec.bit_mask);
+        return true;
+    }
+    if (bits == 2) {
+        // SECDED detected uncorrectable. Mark packet as bad.
+        inform("FIM-ECC detected bits=2 offset=%u mask=0x%02x",
+               rec.byte_offset, rec.bit_mask);
+        pkt->setBadAddress();
+        pkt_data[local_off] ^= rec.bit_mask;
+        return true;
+    }
+    // 3+ bits: ECC missed silently. Corruption flows through.
+    inform("FIM-ECC silent bits=%d offset=%u mask=0x%02x",
+           bits, rec.byte_offset, rec.bit_mask);
+    pkt_data[local_off] ^= rec.bit_mask;
+    return true;
+}
+
+void
+BaseCache::handleFimEccWriteScrub(Addr blkAddr)
+{
+    // Any write to the block overwrites the SRAM cell + regenerates
+    // check bits over the granule (SECDED) - the latent SEU is gone.
+    // Mirror that here by erasing the fault record. Called from every
+    // blk->data mutator: satisfyRequest isWrite/SwapReq/AMO branches,
+    // handleFill, cmpAndSwap. See Alejandro audit, bugs #1-#3, #5.
+    auto it = fimEccFaultMap.find(blkAddr);
+    if (it != fimEccFaultMap.end()) {
+        inform("FIM-ECC write-scrub blkAddr=0x%llx (fault erased by overwrite)",
+               (unsigned long long)blkAddr);
+        fimEccFaultMap.erase(it);
+    }
+}
+
+void
+BaseCache::fimDrainEccFaults()
+{
+    // End-of-sim drain: any fault that survived to here was never
+    // read AND never evicted via the normal cache lifecycle. Emit
+    // the verdict per the brief: faults on dirty lines would have
+    // propagated to L2/DRAM (latent_dirty); faults on clean lines
+    // would have been discarded with the line (latent_clean).
+    // We don't have the dirty-at-eviction signal here, but we
+    // recorded dirty_at_injection in the FaultRecord; use that as
+    // the best proxy (worst-case bound).
+    for (auto &entry : fimEccFaultMap) {
+        const FimEccFaultRecord &rec = entry.second;
+        if (rec.read_after_injection) {
+            // The workload consumed the fault via applyFimEccDecode.
+            // The verdict (corrected/detected/silent/ecc_off) was
+            // already emitted at decode time. Nothing to add.
+            continue;
+        }
+        inform("FIM-ECC latent_%s at 0x%llx offset=%u mask=0x%02x "
+               "(end-of-sim drain; never read, never evicted)",
+               rec.dirty_at_injection ? "dirty" : "clean",
+               (unsigned long long)entry.first,
+               rec.byte_offset, rec.bit_mask);
+    }
+    fimEccFaultMap.clear();
+}
+
+void
+BaseCache::handleFimEccEviction(Addr blkAddr, bool dirty)
+{
+    auto it = fimEccFaultMap.find(blkAddr);
+    if (it == fimEccFaultMap.end()) {
+        return;
+    }
+    const FimEccFaultRecord &rec = it->second;
+    if (!rec.read_after_injection) {
+        // Line is leaving the cache without the fault ever being
+        // consumed. Emit a marker the FIMController can surface.
+        DPRINTF(Cache, "FIM-ECC: latent eviction at blkAddr=0x%llx "
+                "dirty=%d (fault was never read)\n",
+                (unsigned long long)blkAddr, (int)dirty);
+        // The FIMController owns the report channel; we log via gem5
+        // DPRINTF here so the marker is visible in m5out/stats and
+        // parseable by the Python-side producer.
+        inform("FIM-ECC latent_%s at 0x%llx offset=%u mask=0x%02x",
+               dirty ? "dirty" : "clean",
+               (unsigned long long)blkAddr,
+               rec.byte_offset, rec.bit_mask);
+    }
+    fimEccFaultMap.erase(it);
 }
 
 } // namespace gem5

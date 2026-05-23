@@ -1,0 +1,16 @@
+# Phase-13-NVMain-ECP (FIM, 2026-05-23): top-level SConscript for
+# the FaultModels directory. Builds the factory; individual model
+# implementations (ECP/, etc.) are built by their own SConscripts
+# auto-discovered by the top-level SConstruct walk.
+
+Import('*')
+
+# Assume that this is a gem5 extras build if this is set.
+if 'TARGET_ISA' in env and env['TARGET_ISA'] == 'no':
+    Return()
+
+if 'NVMAIN_BUILD' in env:
+    NVMainSourceType('FaultModels', 'Hard-Error Model')
+
+
+NVMainSource('FaultModelFactory.cpp')

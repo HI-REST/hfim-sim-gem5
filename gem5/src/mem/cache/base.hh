@@ -49,6 +49,7 @@
 #include <cassert>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 
 #include "base/addr_range.hh"
 #include "base/compiler.hh"
@@ -1355,6 +1356,93 @@ class BaseCache : public ClockedObject
      */
     void serialize(CheckpointOut &cp) const override;
     void unserialize(CheckpointIn &cp) override;
+
+    // ------------------------------------------------------------------
+    // Phase-13b: FIM ECC shadow-map fault injection
+    //
+    // FIMController calls registerFimEccFault() at fault-injection
+    // time to install a record keyed by block address. The shadow map
+    // is consulted at:
+    //   - satisfyRequest(): on every read that returns blk->data, the
+    //     ECC decode oracle runs against the response packet. The
+    //     cache array stays corrupted; the decoder output is what the
+    //     CPU sees (silicon-faithful: sense-amp -> ECC decoder -> bus).
+    //   - evictBlock() / writebackBlk(): if the line leaves the cache
+    //     with a fault record still present, emit a latent_clean or
+    //     latent_dirty marker and ship the corrupted bytes downstream
+    //     (Liu et al. 2022 deferred-writeback model).
+    //
+    // ECC engagement is gated by the FIMController's cache_ecc_enabled
+    // Param, mirrored into fimEccEnabled at registration time. When
+    // disabled, the oracle applies the recorded bit_mask directly to
+    // the packet (replicating pre-13a corruption-on-read behaviour).
+    // ------------------------------------------------------------------
+    struct FimEccFaultRecord
+    {
+        unsigned byte_offset;        // offset within the cache block
+        uint8_t bit_mask;            // raw bit-flip mask applied to byte
+        bool is_check_bit;           // phase-13c: fault in check bits
+        bool dirty_at_injection;     // line dirty when fault registered
+        bool ecc_enabled;            // cache_ecc_enabled at registration
+        std::string scope;           // cache_ecc_scope: data/tag/both
+        bool read_after_injection;   // set true on first satisfyRequest
+        // Phase-13e: per-level ECC policy. "" = inherit ecc_enabled
+        // global (i.e., secded when enabled, none when disabled).
+        // "parity" = detect but don't correct.
+        // "secded" = correct 1-bit, detect 2-bit, silent 3+.
+        // "none" = decoder no-op (corruption flows through).
+        std::string policy;
+    };
+
+    // Keyed by block address (regenerateBlkAddr).
+    std::unordered_map<Addr, FimEccFaultRecord> fimEccFaultMap;
+
+    /**
+     * Public wrapper around the protected regenerateBlkAddr. The base
+     * method is protected and not reachable from FIMController; this
+     * forwards so the injector can compute the map key without us
+     * promoting the protected method itself (minimises vendor diff).
+     */
+    Addr fimGetBlockAddr(CacheBlk *blk) { return regenerateBlkAddr(blk); }
+
+    /**
+     * Drain still-resident FIM ECC fault records at end-of-sim. For
+     * every entry in fimEccFaultMap, emit the latent_clean/latent_dirty
+     * verdict (read_after_injection==false) or just clear the record
+     * (read_after_injection==true means the workload consumed the
+     * fault but no eviction has happened yet). Avoids tag-iteration
+     * subtleties (invalidateVisitor skips invalid blocks AND asserts
+     * on dirty ones); we own the map so we drain it directly.
+     */
+    void fimDrainEccFaults();
+
+    /**
+     * Install a FIM ECC fault record on the block containing `blkAddr`.
+     */
+    void registerFimEccFault(Addr blkAddr, unsigned byte_offset,
+                             uint8_t bit_mask, bool is_check_bit,
+                             bool dirty_at_injection,
+                             bool ecc_enabled,
+                             const std::string &scope,
+                             const std::string &policy = "");
+
+    /**
+     * Apply the ECC decode oracle to `pkt`'s response data.
+     */
+    bool applyFimEccDecode(PacketPtr pkt, CacheBlk *blk,
+                           FimEccFaultRecord &rec);
+
+    /**
+     * Write-scrub hook: any write to `blkAddr` erases the fault
+     * record (silicon: write regenerates check bits, latent SEU gone).
+     */
+    void handleFimEccWriteScrub(Addr blkAddr);
+
+    /**
+     * Eviction hook: emits latent_clean or latent_dirty if the line
+     * leaves the cache with a never-read fault record present.
+     */
+    void handleFimEccEviction(Addr blkAddr, bool dirty);
 };
 
 /**

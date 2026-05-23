@@ -89,6 +89,65 @@ BaseTags::findBlock(Addr addr, bool is_secure) const
     // Search for block
     for (const auto& location : entries) {
         CacheBlk* blk = static_cast<CacheBlk*>(location);
+
+        // Phase-13f: tag-array ECC injection. If this entry has a
+        // registered tag fault, the stored tag SRAM has corrupted
+        // bits. Compute the corrupted tag and compare against the
+        // lookup tag. Three outcome classes emerge:
+        //   - corrupted tag still matches the lookup -> false-correct
+        //     (workload-invisible)
+        //   - corrupted tag fails to match an entry that WOULD have
+        //     matched cleanly -> tag_false_miss (extra L2 fetch)
+        //   - corrupted tag accidentally matches an entry that
+        //     wouldn't have -> tag_false_hit (silent SDC)
+        uint64_t fim_key = fimTagKey(
+            static_cast<uint32_t>(blk->getSet()),
+            static_cast<uint32_t>(blk->getWay()));
+        auto fim_it = const_cast<BaseTags*>(this)
+                          ->fimTagFaultMap.find(fim_key);
+        if (fim_it != const_cast<BaseTags*>(this)->fimTagFaultMap.end()
+                && blk->isValid()) {
+            Addr stored_tag = blk->getTag();
+            Addr corrupted_tag = stored_tag ^ fim_it->second.tag_mask;
+            bool clean_match = (stored_tag == tag) &&
+                               (blk->isSecure() == is_secure);
+            bool corrupted_match = (corrupted_tag == tag) &&
+                                   (blk->isSecure() == is_secure);
+            fim_it->second.consumed = true;
+            if (clean_match && !corrupted_match) {
+                // Would have hit; tag fault makes it miss.
+                inform("FIM-TAG false_miss set=%u way=%u "
+                       "stored_tag=0x%llx corrupted_tag=0x%llx "
+                       "lookup_tag=0x%llx",
+                       (unsigned)blk->getSet(),
+                       (unsigned)blk->getWay(),
+                       (unsigned long long)stored_tag,
+                       (unsigned long long)corrupted_tag,
+                       (unsigned long long)tag);
+                continue;  // skip this entry; lookup proceeds
+            }
+            if (!clean_match && corrupted_match) {
+                // Would have missed; tag fault accidentally matches.
+                // The cache returns this block's data for the
+                // requested address - silent SDC.
+                inform("FIM-TAG false_hit set=%u way=%u "
+                       "stored_tag=0x%llx corrupted_tag=0x%llx "
+                       "lookup_tag=0x%llx",
+                       (unsigned)blk->getSet(),
+                       (unsigned)blk->getWay(),
+                       (unsigned long long)stored_tag,
+                       (unsigned long long)corrupted_tag,
+                       (unsigned long long)tag);
+                return blk;  // false-hit returns wrong data
+            }
+            // Both match or neither match: tag fault is latent for
+            // this lookup. Fall through to normal matchTag below.
+            inform("FIM-TAG latent set=%u way=%u mask=0x%llx",
+                   (unsigned)blk->getSet(),
+                   (unsigned)blk->getWay(),
+                   (unsigned long long)fim_it->second.tag_mask);
+        }
+
         if (blk->matchTag(tag, is_secure)) {
             return blk;
         }
@@ -96,6 +155,34 @@ BaseTags::findBlock(Addr addr, bool is_secure) const
 
     // Did not find block
     return nullptr;
+}
+
+void
+BaseTags::registerFimTagFault(uint32_t set, uint32_t way,
+                              uint64_t tag_mask)
+{
+    FimTagFaultRecord rec;
+    rec.tag_mask = tag_mask;
+    rec.consumed = false;
+    fimTagFaultMap[fimTagKey(set, way)] = rec;
+    inform("FIM-TAG registered set=%u way=%u tag_mask=0x%llx",
+           set, way, (unsigned long long)tag_mask);
+}
+
+void
+BaseTags::fimDrainTagFaults()
+{
+    for (auto &entry : fimTagFaultMap) {
+        if (!entry.second.consumed) {
+            uint32_t set = static_cast<uint32_t>(entry.first >> 32);
+            uint32_t way = static_cast<uint32_t>(entry.first & 0xFFFFFFFFu);
+            inform("FIM-TAG latent_unconsumed set=%u way=%u "
+                   "mask=0x%llx (end-of-sim drain)",
+                   set, way,
+                   (unsigned long long)entry.second.tag_mask);
+        }
+    }
+    fimTagFaultMap.clear();
 }
 
 void

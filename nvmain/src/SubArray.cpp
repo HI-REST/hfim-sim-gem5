@@ -38,6 +38,7 @@
 #include "include/NVMHelpers.h"
 #include "Endurance/EnduranceModelFactory.h"
 #include "Endurance/NullModel/NullModel.h"
+#include "FaultModels/FaultModelFactory.h"     // phase-13-nvmain-ecp
 #include "Endurance/Distributions/Normal.h"
 #include "DataEncoders/DataEncoderFactory.h"
 
@@ -136,6 +137,9 @@ SubArray::SubArray( )
 
     endrModel = NULL;
     dataEncoder = NULL;
+    // phase-13-nvmain-ecp
+    faultModel = NULL;
+    faultCorrectedCount = 0;
 
     subArrayId = -1;
 
@@ -198,6 +202,16 @@ void SubArray::SetConfig( Config *c, bool createChildren )
             dataEncoder->SetConfig( conf, createChildren );
             dataEncoder->SetStats( GetStats( ) );
         }
+
+        /* phase-13-nvmain-ecp: optional fault-correction model. The
+         * factory falls back to a NullFaultModel (returns false from
+         * Fault()) when the config key is absent. */
+        faultModel = FaultModelFactory::CreateFaultModel( p->FaultModel );
+        if( faultModel )
+        {
+            faultModel->SetConfig( conf, createChildren );
+            faultModel->SetStats( GetStats( ) );
+        }
     }
 }
 
@@ -212,6 +226,12 @@ void SubArray::RegisterStats( )
     {
         dataEncoder->RegisterStats( );
     }
+
+    /* phase-13-nvmain-ecp: surface the correction count so the
+     * Python producer can parse it from NVMainStats.log. Name is
+     * intentional - matches the column added in fim/core/
+     * gem5_producers.py phase-13-nvmain-ecp wire-up. */
+    AddStat(faultCorrectedCount);
 
     if( p->EnergyModel == "current" )
     {
@@ -1421,11 +1441,35 @@ ncycle_t SubArray::UpdateEndurance( NVMainRequest *request )
 
             if( hardError )
             {
-                // TODO: Get extra latency from fault model
-                // latency += ...;
-                std::cout << "WARNING: Write to 0x" << std::hex 
-                    << request->address.GetPhysicalAddress( )
-                    << std::dec << " resulted in a hard error! " << std::endl;
+                /* phase-13-nvmain-ecp: consult the FaultModel BEFORE
+                 * accepting the hardError verdict. ECP and similar
+                 * models can allocate a pointer from a per-line
+                 * pool to remap the failed cell. If the model
+                 * corrects the fault (returns true), flip hardError
+                 * back to false; the latency stays at the endurance
+                 * model's estimate (ECP read/write add small extra
+                 * latency but we model the cardinal effect: the
+                 * line stays alive, faultCorrectedCount++).
+                 *
+                 * NullFaultModel (or NULL faultModel) returns false
+                 * unconditionally; behaviour matches pre-phase-13c
+                 * NVMain. */
+                bool corrected = false;
+                if( faultModel != NULL ) {
+                    corrected = faultModel->Fault( request->address );
+                }
+                if( corrected ) {
+                    faultCorrectedCount++;
+                    hardError = false;
+                    /* The fault model absorbed the failure. Don't
+                     * print the warning - this is the silicon-side
+                     * "ECC corrected" outcome, not a problem. */
+                } else {
+                    std::cout << "WARNING: Write to 0x" << std::hex
+                        << request->address.GetPhysicalAddress( )
+                        << std::dec << " resulted in a hard error! "
+                        << std::endl;
+                }
             }
         }
         else

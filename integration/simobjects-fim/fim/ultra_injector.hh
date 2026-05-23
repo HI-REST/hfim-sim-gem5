@@ -101,6 +101,14 @@ class UltraInjector
     static InjectionResult injectCacheTag(
         BaseCache *cache, uint64_t fault_mask);
 
+    // Phase-13f: silicon-faithful tag injection via shadow map.
+    // Does NOT mutate blk->_tag; registers a tag fault with the
+    // tag-level shadow map, which BaseTags::findBlock consults on
+    // the next lookup. Emits parity-style verdict markers
+    // (FIM-TAG false_miss / false_hit / latent) for the producer.
+    static InjectionResult injectCacheTagShadow(
+        BaseCache *cache, uint64_t fault_mask);
+
     // --- Coherence State (Target G) ---
     // Corrupts MESI/MOESI coherence bits. Can cause:
     // - Modified->Shared: dirty data silently dropped on eviction

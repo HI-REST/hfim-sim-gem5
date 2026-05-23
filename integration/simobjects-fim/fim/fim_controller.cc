@@ -102,6 +102,10 @@ FIMController::FIMController(const Params &p)
       dramMultiBitCount(p.dram_multi_bit_count),
       dramRowSize(p.dram_row_size),
       dramEccEnabled(p.dram_ecc_enabled),
+      cacheEccEnabled(p.cache_ecc_enabled),
+      cacheEccScope(p.cache_ecc_scope),
+      checkBitFault(p.check_bit_fault),
+      cacheEccPolicy(p.cache_ecc_policy),
       enabled(p.enabled),
       permanentFault(p.fault_persistence == "permanent"),
       outputFile(p.output_file),
@@ -164,7 +168,8 @@ FIMController::init()
     static const std::set<std::string> validTypes = {
         "register", "cache", "memory", "dram",
         "phys_reg", "rename_map", "rob", "lsq",
-        "branch_pred", "cache_tag", "coherence", "tlb"
+        "branch_pred", "cache_tag", "cache_tag_parity",
+        "coherence", "tlb"
     };
     fatal_if(validTypes.find(faultType) == validTypes.end(),
         "FIMController: invalid fault_type '%s'", faultType.c_str());
@@ -244,6 +249,34 @@ FIMController::startup()
         registerExitCallback([this]() { dumpState(); });
         DPRINTF(FIM, "Registered exit callback for state dump: %s\n",
                 stateDumpFile.c_str());
+    }
+
+    // Phase-13b: at simulation end, flush the target cache so any
+    // FIM ECC fault record still resident (line was never read OR
+    // never evicted during workload runtime) hits the eviction hook
+    // and surfaces latent_clean / latent_dirty. Without this, small
+    // workloads (fibonacci, mmult) that exit before the cache LRU
+    // evicts the corrupted line produce no observable verdict at all,
+    // even though the model is correctly engaged.
+    if (faultType == "cache" && targetCache) {
+        registerExitCallback([this]() {
+            inform("FIM-ECC end-of-sim drain of fault map");
+            targetCache->fimDrainEccFaults();
+        });
+    }
+
+    // Phase-13f: parallel drain for the tag-array shadow map. Same
+    // rationale - workloads that exit before touching the corrupted
+    // cache set produce zero verdict markers; drain at exit so any
+    // unconsumed tag fault surfaces as latent_unconsumed.
+    if (faultType == "cache_tag_parity" && targetCache) {
+        registerExitCallback([this]() {
+            inform("FIM-TAG end-of-sim drain of tag fault map");
+            BaseTags *tags = targetCache->getTags();
+            if (tags) {
+                tags->fimDrainTagFaults();
+            }
+        });
     }
 }
 
@@ -355,7 +388,8 @@ FIMController::injectFault()
     } else if (faultType == "dram") {
         injectDramFault();
     } else if (faultType == "phys_reg" || faultType == "rename_map" ||
-               faultType == "cache_tag" || faultType == "coherence" ||
+               faultType == "cache_tag" || faultType == "cache_tag_parity" ||
+               faultType == "coherence" ||
                faultType == "rob" || faultType == "lsq" ||
                faultType == "branch_pred" || faultType == "tlb") {
         injectUltraFault();
@@ -482,24 +516,49 @@ FIMController::injectCacheFault()
 
     uint8_t original = targetBlk->data[offset];
     uint8_t mask = static_cast<uint8_t>(faultMask & 0xFF);
-    uint8_t faulty = applyFaultModelByte(original, mask);
-    targetBlk->data[offset] = faulty;
 
-    DPRINTF(FIM, "Cache injection: set=%d way=%d offset=%d "
-            "original=0x%02x faulty=0x%02x mask=0x%02x "
-            "model=%s inst=%lu\n",
+    // Phase-13b: shadow-map injection. The byte is NOT written to
+    // blk->data here. We register a fault record with BaseCache; the
+    // ECC decode oracle runs at the NEXT read on this block in
+    // satisfyRequest(), and the eviction hooks in invalidateBlock /
+    // writebackBlk surface latent_clean / latent_dirty when the line
+    // leaves without ever being read.
+    //
+    // Pre-13b behaviour (in-place blk->data[offset] = faulty + the
+    // synchronous oracle that immediately undid it for 1-bit ECC-on)
+    // is intentionally retired. The synchronous oracle was a counter,
+    // not a model: by undoing the write inside the same C++ frame,
+    // no other SimObject ever observed the corruption. See
+    // plans/phases/phase-13b-cache-ecc-on-read/RESEARCH_BRIEF.md.
+    Addr blkAddr = targetCache->fimGetBlockAddr(targetBlk);
+    bool dirtyAtInj = targetBlk->isSet(CacheBlk::DirtyBit);
+    targetCache->registerFimEccFault(blkAddr, (unsigned)offset, mask,
+                                     /*is_check_bit=*/checkBitFault,
+                                     dirtyAtInj,
+                                     cacheEccEnabled,
+                                     cacheEccScope,
+                                     cacheEccPolicy);
+
+    DPRINTF(FIM, "Cache injection (13b shadow-map): set=%d way=%d "
+            "offset=%d original=0x%02x mask=0x%02x dirty=%d "
+            "ecc_enabled=%d scope=%s inst=%lu\n",
             targetBlk->getSet(), targetBlk->getWay(), offset,
-            original, faulty, mask, faultModel, committedInsts);
+            original, mask, (int)dirtyAtInj, (int)cacheEccEnabled,
+            cacheEccScope.c_str(), committedInsts);
 
     injected = true;
     stats.faultsInjected++;
     stats.instrAtInjection = committedInsts;
     stats.tickAtInjection = curTick();
 
+    // The writeReport here records the INJECTION event. ECC outcomes
+    // (corrected / detected / latent_clean / latent_dirty) are
+    // surfaced by BaseCache via its own inform()/DPRINTF channel and
+    // parsed by the producer downstream - phase-13b producer ticket.
     writeReport("cache[set=" + std::to_string(targetBlk->getSet()) +
                 ",way=" + std::to_string(targetBlk->getWay()) +
                 ",off=" + std::to_string(offset) + "]",
-                original, faulty);
+                original, (uint64_t)(original ^ mask));
 }
 
 /* ================================================================
@@ -742,6 +801,13 @@ FIMController::injectUltraFault()
     } else if (faultType == "cache_tag") {
         fatal_if(!targetCache, "cache_tag injection requires target_cache");
         result = UltraInjector::injectCacheTag(targetCache, faultMask);
+
+    } else if (faultType == "cache_tag_parity") {
+        // Phase-13f: silicon-faithful tag-array parity injection.
+        // Registers a shadow-map entry; BaseTags::findBlock applies
+        // the parity verdict on the next lookup.
+        fatal_if(!targetCache, "cache_tag_parity requires target_cache");
+        result = UltraInjector::injectCacheTagShadow(targetCache, faultMask);
 
     } else if (faultType == "coherence") {
         fatal_if(!targetCache, "coherence injection requires target_cache");

@@ -40,6 +40,7 @@
 #include "src/NVMObject.h"
 #include "src/Config.h"
 #include "src/EnduranceModel.h"
+#include "src/FaultModel.h"    // phase-13-nvmain-ecp
 #include "src/DataEncoder.h"
 #include "include/NVMAddress.h"
 #include "include/NVMainRequest.h"
@@ -191,6 +192,13 @@ class SubArray : public NVMObject
 
     DataEncoder *dataEncoder;
     EnduranceModel *endrModel;
+    // phase-13-nvmain-ecp: optional fault correction model. NULL or
+    // a NullFaultModel means no correction. ECP and friends consume
+    // a per-line pointer pool on each hardError.
+    FaultModel *faultModel;
+    // Cumulative count of corrections (ECP allocations). Surfaced
+    // via PrintStats as ecp_corrected_count.
+    ncounter_t faultCorrectedCount;
 
     ncounter_t subArrayId;
  

@@ -71,6 +71,28 @@ class FIMController(ProbeListenerObject):
     dram_ecc_enabled = Param.Bool(False,
         "Enable ECC simulation (SECDED: corrects 1-bit, detects 2-bit)")
 
+    # --- Cache ECC (phase-13) ---
+    # Mirrors the DRAM ECC oracle onto the cache injection path. Default
+    # off keeps prior cache campaigns reproducible; opt-in produces a
+    # measurable SDC delta on cache_l1d/l1i/l2 targets that real silicon
+    # would have caught with SECDED on L2 (parity on L1).
+    cache_ecc_enabled = Param.Bool(False,
+        "Enable cache ECC simulation (SECDED on data bytes)")
+    cache_ecc_scope = Param.String("data",
+        "Cache ECC scope: data | tag | both "
+        "(only 'data' is wired today; tag/both reserved for phase-13b)")
+    # Phase-13c: inject into the ECC check-bit array instead of the
+    # data array. Produces false-correct / false-DUE outcomes when ECC
+    # is enabled, no-op otherwise.
+    check_bit_fault = Param.Bool(False,
+        "Inject into ECC check bits (phase-13c)")
+    # Phase-13e: per-level ECC policy. Empty string = inherit
+    # cache_ecc_enabled global (13b/c semantics). Python resolves the
+    # per-level value before passing here based on the wired cache.
+    cache_ecc_policy = Param.String("",
+        "Per-level ECC policy: parity | secded | none | '' "
+        "(empty = inherit cache_ecc_enabled)")
+
     # --- Fault persistence ---
     fault_persistence = Param.String("transient",
         "Fault persistence: transient (one-shot) or permanent (reapplied every cycle)")

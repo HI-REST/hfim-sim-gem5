@@ -214,6 +214,71 @@ UltraInjector::injectCacheTag(BaseCache *cache, uint64_t fault_mask)
     return result;
 }
 
+// Phase-13f: silicon-faithful shadow-map variant. Does NOT call
+// setTag; registers the fault in BaseTags::fimTagFaultMap so the
+// next findBlock applies the parity verdict (false_miss / false_hit
+// / latent).
+UltraInjector::InjectionResult
+UltraInjector::injectCacheTagShadow(BaseCache *cache, uint64_t fault_mask)
+{
+    InjectionResult result = {false, "", 0, 0, ""};
+
+    if (!cache) {
+        result.details = "Cache is null";
+        return result;
+    }
+
+    BaseTags *tags = cache->getTags();
+    if (!tags) {
+        result.details = "Cache has no BaseTags";
+        return result;
+    }
+
+    std::vector<CacheBlk*> validBlocks;
+    tags->forEachBlk([&](CacheBlk &blk) {
+        if (blk.isValid()) {
+            validBlocks.push_back(&blk);
+        }
+    });
+
+    if (validBlocks.empty()) {
+        result.details = "No valid cache blocks";
+        return result;
+    }
+
+    CacheBlk *blk = validBlocks[
+        random_mt.random<int>(0, validBlocks.size() - 1)];
+
+    Addr originalTag = blk->getTag();
+    if (fault_mask == 0) {
+        int bit = random_mt.random<int>(0, 63);
+        fault_mask = uint64_t(1) << bit;
+    }
+
+    // Register WITHOUT setTag - tag stays clean in storage; the
+    // shadow map drives the findBlock verdict.
+    tags->registerFimTagFault(
+        static_cast<uint32_t>(blk->getSet()),
+        static_cast<uint32_t>(blk->getWay()),
+        fault_mask);
+
+    result.success = true;
+    result.target_desc = csprintf("cache_tag_shadow[set=%d,way=%d]",
+                                   blk->getSet(), blk->getWay());
+    result.original_value = originalTag;
+    result.faulty_value = originalTag ^ fault_mask;
+    result.details = csprintf(
+        "Tag-array shadow fault registered: set=%d way=%d "
+        "mask=0x%016lx. Verdict (false_miss / false_hit / latent) "
+        "emitted on next findBlock visit.",
+        blk->getSet(), blk->getWay(), fault_mask);
+
+    DPRINTF(FIM, "UltraInjector CacheTagShadow: set=%d way=%d "
+            "mask=0x%016lx\n", blk->getSet(), blk->getWay(), fault_mask);
+
+    return result;
+}
+
 /* ================================================================
  * Target G: Coherence State Corruption
  *

@@ -50,6 +50,8 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
+#include <utility>
 
 #include "base/callback.hh"
 #include "base/logging.hh"
@@ -363,6 +365,44 @@ class BaseTags : public ClockedObject
      * @param blk The input block
      */
     void computeStatsVisitor(CacheBlk &blk);
+
+  public:
+    // ------------------------------------------------------------------
+    // Phase-13f: tag-array ECC fault injection (parity policy)
+    //
+    // FIMController registers a tag-fault record by (set, way). When
+    // findBlock iterates entries during a tag lookup, the shadow map
+    // is consulted: for the matching entry, the stored tag is XORed
+    // with the recorded mask BEFORE matchTag fires. Outcomes follow
+    // the silicon-faithful taxonomy:
+    //   - corrupted tag still matches lookup -> false-correct (hit,
+    //     no signal). Workload sees correct data; tag fault was
+    //     latent.
+    //   - corrupted tag fails to match a hit -> tag_false_miss
+    //     (extra L2/DRAM fetch but no SDC).
+    //   - corrupted tag matches a different address -> tag_false_hit
+    //     (silent SDC; CPU reads wrong cache line's bytes).
+    // C906/Cortex-A53 ship parity on tag arrays - detect-only.
+    // ------------------------------------------------------------------
+    struct FimTagFaultRecord
+    {
+        uint64_t tag_mask;     // XOR mask to apply to the stored tag
+        bool consumed;         // set true on first findBlock visit
+    };
+    // Keyed by (set, way) - the physical SRAM cell identity for tags.
+    std::unordered_map<uint64_t, FimTagFaultRecord> fimTagFaultMap;
+
+    void registerFimTagFault(uint32_t set, uint32_t way,
+                             uint64_t tag_mask);
+    /* Drain still-resident tag faults at end-of-sim (mirrors
+     * BaseCache::fimDrainEccFaults). */
+    void fimDrainTagFaults();
+
+  protected:
+    /* Pack (set, way) into a single key. */
+    static uint64_t fimTagKey(uint32_t set, uint32_t way) {
+        return (static_cast<uint64_t>(set) << 32) | way;
+    }
 };
 
 } // namespace gem5
