@@ -567,7 +567,15 @@ config = {
     'golden_dir': '$GOLDEN',
 }
 
-tc = json.load(open('$FIM_ROOT/fim/configs/toolchains.json'))
+# phase-0.12 unblock: prefer toolchains.remote.json on Linux servers.
+# Mirrors the host-aware loader in fim/server/fim_server.py so QEMU
+# legacy campaigns on the deployed server don't accidentally read
+# the Mac/Homebrew toolchains.json that ships in the repo.
+import sys as _sys, os as _os
+_tc_default = '$FIM_ROOT/fim/configs/toolchains.json'
+_tc_remote = '$FIM_ROOT/fim/configs/toolchains.remote.json'
+_tc_path = _tc_remote if _sys.platform.startswith('linux') and _os.path.exists(_tc_remote) else _tc_default
+tc = json.load(open(_tc_path))
 arch = tc.get('$ARCH', {})
 config['qemu_path'] = arch.get('qemu_path', 'qemu-system-$ARCH')
 config['gdb_path'] = arch.get('gdb_path', 'gdb')
