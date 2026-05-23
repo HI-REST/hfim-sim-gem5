@@ -424,6 +424,16 @@ campaign)
     BOARD_SPEC=""
     MCPAT_TEMPLATE=""
     CPU_MODEL=""
+    # Phase-13b: cache ECC opt-in CLI flags. Empty = use fim.yaml.
+    CACHE_ECC=""
+    CACHE_ECC_SCOPE=""
+    MULTI_BIT_COUNT=""
+    # Phase-13c: check-bit fault opt-in (ecc_parity_* targets).
+    CHECK_BIT_FAULT=""
+    # Phase-13e: per-level ECC policy (parity | secded | none).
+    ECC_POLICY_L1D=""
+    ECC_POLICY_L1I=""
+    ECC_POLICY_L2=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --arch) ARCH="$2"; shift 2 ;;
@@ -433,6 +443,14 @@ campaign)
             --seed) SEED="$2"; shift 2 ;;
             --simulator) SIMULATOR="$2"; shift 2 ;;
             --mem-backend) MEM_BACKEND="$2"; shift 2 ;;
+            --cache-ecc) CACHE_ECC="true"; shift ;;
+            --no-cache-ecc) CACHE_ECC="false"; shift ;;
+            --cache-ecc-scope) CACHE_ECC_SCOPE="$2"; shift 2 ;;
+            --multi-bit-count) MULTI_BIT_COUNT="$2"; shift 2 ;;
+            --check-bit-fault) CHECK_BIT_FAULT="true"; shift ;;
+            --cache-ecc-policy-l1d) ECC_POLICY_L1D="$2"; shift 2 ;;
+            --cache-ecc-policy-l1i) ECC_POLICY_L1I="$2"; shift 2 ;;
+            --cache-ecc-policy-l2) ECC_POLICY_L2="$2"; shift 2 ;;
             --dramsim3-ini)
                 DRAMSIM3_INI="$2"
                 # Resolve relative paths against FIM_ROOT so DRAMsim3 (which
@@ -629,6 +647,15 @@ if os.path.exists(fim_yaml):
                   'dram_row_size', 'dram_ecc_enabled'):
             if k in fim_cfg:
                 config[k] = fim_cfg[k]
+        # Phase-13b: cache ECC shadow-map opt-in. Single-core only;
+        # the validator rejects multi-core + ECC-on (see
+        # fim/utils/config.py for the Alejandro audit bug #4 scope-out).
+        for k in ('cache_ecc_enabled', 'cache_ecc_scope', 'num_cores',
+                  'check_bit_fault',
+                  'cache_ecc_policy_l1d', 'cache_ecc_policy_l1i',
+                  'cache_ecc_policy_l2'):
+            if k in fim_cfg:
+                config[k] = fim_cfg[k]
         # Phase-0.10: fault persistence (transient vs permanent).
         if 'fault_persistence' in fim_cfg:
             config['fault_persistence'] = fim_cfg['fault_persistence']
@@ -664,6 +691,26 @@ if '$CPU_MODEL':
     config['cpu_model'] = '$CPU_MODEL'
 if '$BOARD_SPEC':
     config['board_spec'] = '$BOARD_SPEC'
+# Phase-13b: cache ECC CLI flags override fim.yaml when set.
+if '$CACHE_ECC' == 'true':
+    config['cache_ecc_enabled'] = True
+elif '$CACHE_ECC' == 'false':
+    config['cache_ecc_enabled'] = False
+if '$CACHE_ECC_SCOPE':
+    config['cache_ecc_scope'] = '$CACHE_ECC_SCOPE'
+if '$MULTI_BIT_COUNT':
+    config['multi_bit_count'] = int('$MULTI_BIT_COUNT')
+# Phase-13c: check-bit fault opt-in. Also auto-enabled by fault_target
+# starting with ecc_parity_ at the fim_inject.py level.
+if '$CHECK_BIT_FAULT' == 'true':
+    config['check_bit_fault'] = True
+# Phase-13e: per-level ECC policy CLI flags.
+if '$ECC_POLICY_L1D':
+    config['cache_ecc_policy_l1d'] = '$ECC_POLICY_L1D'
+if '$ECC_POLICY_L1I':
+    config['cache_ecc_policy_l1i'] = '$ECC_POLICY_L1I'
+if '$ECC_POLICY_L2':
+    config['cache_ecc_policy_l2'] = '$ECC_POLICY_L2'
 
 tmp = tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False,
     dir='$USER_BASE', prefix='campaign_')
