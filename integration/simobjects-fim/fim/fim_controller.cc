@@ -164,12 +164,17 @@ FIMController::init()
     }
 
     // Validate fault_type
-    // Validate fault_type (includes Tier 3 ultra targets)
+    // Validate fault_type (Tier 3 ultra + Tier 4 Ruby coherence)
     static const std::set<std::string> validTypes = {
         "register", "cache", "memory", "dram",
         "phys_reg", "rename_map", "rob", "lsq",
         "branch_pred", "cache_tag", "cache_tag_parity",
-        "coherence", "tlb"
+        "coherence", "tlb",
+        // Phase-6 Ruby coherence subsystem targets. Reach the
+        // SLICC-generated AbstractController state via
+        // injectRubyControllerFault. Requires a gem5.opt built with
+        // --protocol=MESI_Two_Level (see plans/phases/phase-6-*).
+        "ruby_mshr", "ruby_tbe", "ruby_directory", "ruby_message_buffer",
     };
     fatal_if(validTypes.find(faultType) == validTypes.end(),
         "FIMController: invalid fault_type '%s'", faultType.c_str());
@@ -393,7 +398,43 @@ FIMController::injectFault()
                faultType == "rob" || faultType == "lsq" ||
                faultType == "branch_pred" || faultType == "tlb") {
         injectUltraFault();
+    } else if (faultType == "ruby_mshr" || faultType == "ruby_tbe" ||
+               faultType == "ruby_directory" ||
+               faultType == "ruby_message_buffer") {
+        injectRubyControllerFault();
     }
+}
+
+/* ================================================================
+ * Ruby coherence subsystem injection (phase-6 sub-phase 6b stub)
+ *
+ * The four target types correspond to the four pieces of
+ * SLICC-generated state that the classic-cache hierarchy can't
+ * reach:
+ *   - ruby_mshr           - per-cache Miss Status Holding Register
+ *   - ruby_tbe            - Transaction Buffer Entry (in-flight FSM state)
+ *   - ruby_directory      - sharer/owner bits in the directory controller
+ *   - ruby_message_buffer - inter-controller queued message contents
+ *
+ * Full wiring needs (a) RubySystem* Param on FIMController +
+ * accessor on RubySystem for m_abs_cntrl_vec, and
+ * (b) per-AbstractController inject* virtuals overridden in the
+ * SLICC-generated controller .cc files. Until both land this stub
+ * fatals loudly so a misconfigured campaign cannot silently
+ * produce zeroed reports. Validator + dispatch are in place so
+ * fim.yaml + the Python layer can be developed against the API.
+ * ================================================================ */
+
+void
+FIMController::injectRubyControllerFault()
+{
+    fatal("FIMController: ruby_* target '%s' selected but Ruby "
+          "controller hooks are not yet linked. Sub-phase 6b "
+          "needs (1) RubySystem accessor for m_abs_cntrl_vec, "
+          "(2) AbstractController::inject{Mshr,Tbe,Directory,"
+          "MessageBuffer}Bit virtuals overridden by the SLICC "
+          "autogen. Until then, refusing to write a bogus report.",
+          faultType.c_str());
 }
 
 /* ================================================================

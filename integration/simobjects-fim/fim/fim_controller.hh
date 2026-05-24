@@ -110,6 +110,11 @@ class FIMController : public ProbeListenerObject
     void injectCacheFault();
     void injectMemoryFault();
     void injectUltraFault();  // Tier 3: micro-architectural targets
+    // Phase-6 (Ruby coherence): MSHR / TBE / directory / message-buffer.
+    // Stubbed until vendor RubySystem accessor + AbstractController hook
+    // land. fatal_ifs make missing wiring loud rather than silently
+    // producing bogus reports.
+    void injectRubyControllerFault();
 
     /* ---- Fault model application ---- */
     uint64_t applyFaultModel(uint64_t original, uint64_t mask) const;
