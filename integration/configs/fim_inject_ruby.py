@@ -1,0 +1,270 @@
+"""
+fim_inject_ruby.py - Ruby coherence variant of fim_inject.
+
+Boots a multi-CPU RISC-V SE-mode system whose memory hierarchy
+is gem5's Ruby framework (MESI_Two_Level by default). Wires the
+FIMController to system.ruby so ruby_{mshr,tbe,directory,
+message_buffer} target_types reach real coherence state via the
+RubySystem accessor (vendor patch in
+vendor/nv-gem5/src/mem/ruby/system/RubySystem.hh) and
+AbstractController's public functional* hooks.
+
+Why a separate script (vs. a --ruby flag on fim_inject.py):
+classic-cache build and Ruby build are SEPARATE gem5.opt binaries
+(build/RISCV/gem5.opt vs build/RISCV_MESI_Two_Level/gem5.opt) and
+the Python config has to match the binary. Sharing the entry
+point would mean runtime if-Ruby-then-X branches in every
+function. Cleaner to ship two scripts that share the small
+common helpers (parse_args, build_system) via fim_system.py.
+
+Hard requirements:
+- Must run under a gem5.opt built with --protocol=MESI_Two_Level
+  (see plans/phases/phase-6-ruby-coherence/SPEC.md for the build
+  recipe).
+- args.num_cpus must be >= 2. Single-CPU Ruby is technically
+  legal but coherence traffic is zero, so injection lands on
+  dead state.
+"""
+
+import os
+import sys
+
+import m5
+from m5.objects import *  # noqa: F401,F403  (gem5 idiom)
+from m5.util import addToPath
+
+# Add gem5's stock configs/ to path so we can import common + ruby.
+# We derive the path from the gem5.opt binary's parent layout
+# (build/<flavour>/gem5.opt -> ../../configs/) rather than hard-coding,
+# because the binary runs under docker with different host vs container
+# paths (host: ~/nv-gem5; container: /work/nv-gem5).
+# Env override wins.
+def _resolve_gem5_configs():
+    override = os.environ.get("FIM_GEM5_CONFIGS")
+    if override and os.path.isdir(os.path.join(override, "common")):
+        return override
+    # sys.argv[0] is the script path; gem5 binary lives elsewhere.
+    # Walk known candidates - the docker mount + the host layout +
+    # whatever m5.options carries.
+    for candidate in (
+        "/work/nv-gem5/configs",        # docker mount
+        "~/nv-gem5/configs",  # host
+    ):
+        if os.path.isdir(os.path.join(candidate, "common")):
+            return candidate
+    raise RuntimeError(
+        "fim_inject_ruby: cannot locate gem5 configs/ directory. "
+        "Set FIM_GEM5_CONFIGS=/path/to/nv-gem5/configs."
+    )
+
+_GEM5_CONFIGS_PATH = _resolve_gem5_configs()
+addToPath(_GEM5_CONFIGS_PATH)
+
+# Make our own configs/ importable too (fim_system, FIMController).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from common import Options  # noqa: E402  (post-addToPath import)
+from ruby import Ruby  # noqa: E402
+
+
+def parse_args():
+    """Reuse fim_inject's parser, then layer Ruby + ruby_* options
+    on top. fim_inject's parser is already an ArgumentParser instance
+    that we can extend before parse_args() is called.
+
+    The right pattern would be to refactor fim_inject.parse_args
+    to return the parser pre-parse. As a transitional measure we
+    re-parse with a fresh parser that mirrors the classic one and
+    adds Ruby args; this duplicates surface but keeps the change
+    surgical.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        description=(
+            "FIM Ruby-coherence injection runner. "
+            "Requires a gem5.opt built with --protocol=MESI_Two_Level."
+        ),
+    )
+
+    # Pull in gem5's stock options FIRST so we know which names to
+    # avoid redeclaring. --num-cpus, --mem-size, --sys-clock,
+    # --mem-type, etc. all come from here.
+    Options.addNoISAOptions(parser)
+    Ruby.define_options(parser)
+
+    # FIM-specific args. Anything that overlaps with Options has been
+    # stripped; we use the Options value directly (args.num_cpus,
+    # args.mem_size, ...).
+    parser.add_argument("--cmd", required=True,
+                        help="Workload ELF path")
+    parser.add_argument("--cpu-type", type=str, default="TimingSimpleCPU",
+                        choices=["TimingSimpleCPU", "DerivO3CPU"],
+                        help="CPU model. Ruby works with both Timing "
+                             "and O3; AtomicSimpleCPU bypasses caches "
+                             "and is not useful here.")
+    parser.add_argument("--fault-type", type=str, default="ruby_mshr")
+    parser.add_argument("--fault-target", type=str, default="")
+    parser.add_argument("--fault-mask", type=lambda s: int(s, 0),
+                        default=0)
+    parser.add_argument("--fault-model", type=str, default="bit_flip")
+    parser.add_argument("--fault-persistence", type=str,
+                        default="transient")
+    parser.add_argument("--inject-at-instr", type=int, default=0)
+    parser.add_argument("--warmup-instr", type=int, default=0)
+    parser.add_argument("--max-ticks", type=int, default=0)
+    parser.add_argument("--injection-report", type=str, default="")
+    parser.add_argument("--state-dump", type=str, default="")
+    parser.add_argument("--observable-vars", type=str, default="")
+    parser.add_argument("--dump-cache-dirty", action="store_true")
+    parser.add_argument("--fim-init-addr",
+                        type=lambda s: int(s, 0), default=0)
+    parser.add_argument("--fim-exit-addr",
+                        type=lambda s: int(s, 0), default=0)
+
+    # Phase-6 Ruby-specific.
+    parser.add_argument("--ruby-target-addr",
+                        type=lambda s: int(s, 0), default=0,
+                        help="VA whose TBE/MessageBuffer state the "
+                             "ruby_* injector should flip. Typically "
+                             "the shared-variable address in "
+                             "coherence_pingpong.")
+
+    args = parser.parse_args()
+
+    if args.num_cpus < 2:
+        print("WARNING: num_cpus<2 means zero coherence traffic; "
+              "ruby_* injection will land on dead state.")
+
+    valid_ruby = {"ruby_mshr", "ruby_tbe",
+                  "ruby_directory", "ruby_message_buffer"}
+    if args.fault_type not in valid_ruby:
+        print(f"WARNING: fault_type={args.fault_type!r} is not a "
+              f"ruby_* target. fim_inject_ruby.py is designed for "
+              f"coherence-subsystem injection; classic register/"
+              f"cache/memory faults should use fim_inject.py.")
+
+    return args
+
+
+def build_ruby_system(args):
+    """Build a multi-CPU RISC-V SE-mode system with a RubySystem
+    coherence backbone. Mirrors gem5's ruby_mem_test.py boot
+    sequence but with real CPUs running args.cmd as the workload.
+    """
+    cpu_class = {
+        "TimingSimpleCPU": TimingSimpleCPU,
+        "DerivO3CPU": DerivO3CPU,
+    }[args.cpu_type]
+
+    cpus = [cpu_class(cpu_id=i) for i in range(args.num_cpus)]
+    for cpu in cpus:
+        cpu.createInterruptController()
+
+    # mem_range starts at 0x0 to cover both Linux SE-mode binaries
+    # (which load at 0x10000 and grow up) and bare-metal binaries
+    # built with our SDK linker (which link at 0x80000000). 512MB+
+    # is enough for either layout.
+    system = System(
+        cpu=cpus,
+        clk_domain=SrcClockDomain(
+            clock=args.sys_clock,
+            voltage_domain=VoltageDomain(voltage=args.sys_voltage),
+        ),
+        mem_ranges=[AddrRange(start=0x0, size=args.mem_size)],
+    )
+    system.mem_mode = "timing"
+
+    # Ruby create_system needs the system + cpus.
+    Ruby.create_system(args, False, system, cpus=cpus)
+
+    # Ruby clock domain (mirrors ruby_mem_test pattern).
+    system.ruby.clk_domain = SrcClockDomain(
+        clock=args.ruby_clock,
+        voltage_domain=system.clk_domain.voltage_domain,
+    )
+
+    # Wire each CPU to its sequencer.
+    assert len(cpus) == len(system.ruby._cpu_ports), (
+        f"Ruby allocated {len(system.ruby._cpu_ports)} sequencers "
+        f"but we have {len(cpus)} CPUs.")
+    for cpu, seq in zip(cpus, system.ruby._cpu_ports):
+        cpu.icache_port = seq.in_ports
+        cpu.dcache_port = seq.in_ports
+
+    # Workload: run args.cmd on cpu0. Other CPUs run the same binary
+    # for thread parallelism in SE mode.
+    process = Process(cmd=[args.cmd])
+    for cpu in cpus:
+        cpu.workload = process
+        cpu.createThreads()
+    system.workload = SEWorkload.init_compatible(args.cmd)
+
+    return system, cpus[0]
+
+
+def main():
+    args = parse_args()
+    system, cpu0 = build_ruby_system(args)
+
+    # Parse observable variables (same format as fim_inject.py).
+    obs_addrs, obs_sizes, obs_names = [], [], []
+    if args.observable_vars:
+        for var_spec in args.observable_vars.split(","):
+            parts = var_spec.strip().split(":")
+            if len(parts) == 3:
+                obs_names.append(parts[0])
+                obs_addrs.append(int(parts[1], 0))
+                obs_sizes.append(int(parts[2], 0))
+
+    # FIMController instance. ruby_system + ruby_target_addr are
+    # the phase-6 additions; everything else mirrors fim_inject.
+    system.fim_controller = FIMController(  # noqa: F405
+        manager=cpu0,
+        cpu=cpu0,
+        ruby_system=system.ruby,
+        ruby_target_addr=args.ruby_target_addr,
+        fault_type=args.fault_type,
+        target_name=args.fault_target,
+        fault_mask=args.fault_mask,
+        fault_model=args.fault_model,
+        inject_at_instruction=args.inject_at_instr,
+        warmup_instructions=args.warmup_instr,
+        fault_persistence=args.fault_persistence,
+        enabled=True,
+        output_file=args.injection_report,
+        state_dump_file=args.state_dump,
+        observable_addrs=obs_addrs,
+        observable_sizes=obs_sizes,
+        observable_names=obs_names,
+        dump_registers=bool(args.state_dump),
+        dump_cache_dirty=args.dump_cache_dirty,
+        fim_init_addr=args.fim_init_addr,
+        fim_exit_addr=args.fim_exit_addr,
+    )
+
+    root = Root(full_system=False, system=system)  # noqa: F405
+    m5.instantiate()
+
+    print(f"FIM Ruby Injection Run: {args.cmd}")
+    print(f"  fault_type={args.fault_type} "
+          f"target_addr=0x{args.ruby_target_addr:x} "
+          f"mask=0x{args.fault_mask:x} "
+          f"at_instr={args.inject_at_instr} "
+          f"num_cpus={args.num_cpus}")
+
+    max_ticks = args.max_ticks if args.max_ticks > 0 else m5.MaxTick
+    exit_event = m5.simulate(max_ticks)
+    exit_cause = exit_event.getCause()
+
+    print(f"Exiting @ tick {m5.curTick()} because {exit_cause}")
+    print(f"FIM_EXIT_CAUSE: {exit_cause}")
+    print(f"FIM_TOTAL_INSTRUCTIONS: {cpu0.totalInsts()}")
+
+    # Stats dump (same teardown-safety pattern as fim_inject.py).
+    m5.stats.dump()
+
+
+if __name__ == "__m5_main__":
+    main()

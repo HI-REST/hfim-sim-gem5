@@ -460,15 +460,17 @@ FIMController::injectRubyControllerFault()
     const uint32_t block_bytes = ruby::RubySystem::getBlockSizeBytes();
     std::vector<uint8_t> buf(block_bytes, 0);
 
-    // Build the address we're going to inject on.
+    // Build the address we're going to inject on. Zero is a sentinel
+    // meaning "no benchmark-side target picked"; we refuse rather
+    // than crashing on a zero-address Packet (Ruby's directory has
+    // no mapping at 0 when mem_range starts at 0x80000000).
     Addr addr = rubyTargetAddr;
-    if (addr == 0) {
-        // Fall back to the address of the first cached line in the
-        // first registered controller - guaranteed to map to *some*
-        // live state.
-        warn("FIMController: ruby_target_addr unset; falling back "
-             "to address-agnostic message-buffer walk.");
-    }
+    fatal_if(addr == 0,
+        "FIMController: ruby_* target '%s' requires "
+        "ruby_target_addr to be set to the benchmark address whose "
+        "TBE/MessageBuffer state to flip (e.g. pingpong_var). "
+        "Pass it via fim_inject_ruby.py --ruby-target-addr 0x... .",
+        faultType.c_str());
 
     // Build a Packet for functionalRead/Write. Block-aligned per
     // gem5's functional access contract.
