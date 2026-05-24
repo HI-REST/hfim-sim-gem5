@@ -27,6 +27,11 @@
 namespace gem5
 {
 
+// Phase-6: forward-declare so fim_controller.hh stays light. The
+// full RubySystem.hh + AbstractController.hh pull a lot; .cc gets
+// them.
+namespace ruby { class RubySystem; }
+
 class FIMController : public ProbeListenerObject
 {
   public:
@@ -43,6 +48,11 @@ class FIMController : public ProbeListenerObject
     BaseCPU *cpu;
     BaseCache *targetCache;
     memory::AbstractMemory *mem;
+    // Phase-6 Ruby: optional. NULL when fim_inject.py builds a
+    // classic-cache system. Non-NULL when fim_inject_ruby.py wires
+    // a RubySystem - in which case ruby_* targets are reachable.
+    ruby::RubySystem *rubySystem;
+    Addr rubyTargetAddr;
 
     /* ---- Fault parameters ---- */
     const std::string faultType;
@@ -111,9 +121,9 @@ class FIMController : public ProbeListenerObject
     void injectMemoryFault();
     void injectUltraFault();  // Tier 3: micro-architectural targets
     // Phase-6 (Ruby coherence): MSHR / TBE / directory / message-buffer.
-    // Stubbed until vendor RubySystem accessor + AbstractController hook
-    // land. fatal_ifs make missing wiring loud rather than silently
-    // producing bogus reports.
+    // Uses RubySystem::getControllers() + AbstractController's existing
+    // functionalRead/Write public hooks. SLICC autogen already wires
+    // those to walk TBE m_DataBlk + MessageBuffer payloads.
     void injectRubyControllerFault();
 
     /* ---- Fault model application ---- */

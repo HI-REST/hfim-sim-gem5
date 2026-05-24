@@ -33,6 +33,21 @@ class FIMController(ProbeListenerObject):
         "Cache to inject into (L1D, L1I, or L2)")
     memory = Param.AbstractMemory(NULL,
         "Memory controller for memory injection")
+    # Phase-6 Ruby coherence: when set, ruby_{mshr,tbe,directory,
+    # message_buffer} target_types enumerate this RubySystem's
+    # registered controllers and call functionalRead/functionalWrite
+    # to bit-flip the address-keyed in-flight state (TBE m_DataBlk
+    # for tbe/mshr, MessageBuffer payloads for message_buffer).
+    ruby_system = Param.RubySystem(NULL,
+        "RubySystem to inject coherence-subsystem faults into "
+        "(phase-6; needs gem5.opt built with --protocol=MESI_Two_Level)")
+    # Phase-6: address the Ruby injection should target. Defaults to 0,
+    # which the C++ side falls back to "first registered controller +
+    # walk its functionalWriteBuffers without a specific addr". When
+    # non-zero, FIMController bit-flips at this exact address - usually
+    # the shared variable coherence_pingpong uses.
+    ruby_target_addr = Param.Addr(0,
+        "Address whose TBE/MessageBuffer state to flip (phase-6)")
 
     # --- Fault specification ---
     fault_type = Param.String("register",

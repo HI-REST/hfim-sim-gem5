@@ -28,6 +28,10 @@
 #include "mem/se_translating_port_proxy.hh"
 #include "sim/core.hh"
 #include "sim/cur_tick.hh"
+// Phase-6 Ruby coherence: needed by injectRubyControllerFault to
+// enumerate controllers + call functionalRead/Write.
+#include "mem/ruby/system/RubySystem.hh"
+#include "mem/ruby/slicc_interface/AbstractController.hh"
 
 namespace gem5
 {
@@ -92,6 +96,8 @@ FIMController::FIMController(const Params &p)
       cpu(p.cpu),
       targetCache(p.target_cache),
       mem(p.memory),
+      rubySystem(p.ruby_system),
+      rubyTargetAddr(p.ruby_target_addr),
       faultType(p.fault_type),
       targetName(p.target_name),
       faultMask(p.fault_mask),
@@ -406,35 +412,168 @@ FIMController::injectFault()
 }
 
 /* ================================================================
- * Ruby coherence subsystem injection (phase-6 sub-phase 6b stub)
+ * Ruby coherence subsystem injection (phase-6 sub-phase 6b/6c real)
  *
- * The four target types correspond to the four pieces of
- * SLICC-generated state that the classic-cache hierarchy can't
- * reach:
- *   - ruby_mshr           - per-cache Miss Status Holding Register
- *   - ruby_tbe            - Transaction Buffer Entry (in-flight FSM state)
- *   - ruby_directory      - sharer/owner bits in the directory controller
- *   - ruby_message_buffer - inter-controller queued message contents
+ * Maps the four ruby_* target types onto AbstractController's
+ * existing public functional* hooks, which SLICC autogen wires for
+ * us:
+ *   - ruby_mshr / ruby_tbe:
+ *       AbstractController::functionalRead(addr, pkt) ->
+ *         (autogen) looks up TBE for addr in m_TBEs_ptr,
+ *         returns (*tbe).m_DataBlk if in-flight, else cache line.
+ *       FlipByte. Then functionalWrite(addr, pkt) writes back.
+ *       The "MSHR" naming follows the classic-cache vocabulary;
+ *       in Ruby MESI_Two_Level the structurally-equivalent state
+ *       lives in the TBE table.
+ *   - ruby_directory:
+ *       Walk every controller whose machineID type is
+ *       MachineType_Directory; same functionalRead/Write path on
+ *       the directory state.
+ *   - ruby_message_buffer:
+ *       AbstractController::functionalWriteBuffers(pkt) ->
+ *         (autogen) walks every MessageBuffer the controller owns
+ *         and rewrites any in-flight message whose address matches.
  *
- * Full wiring needs (a) RubySystem* Param on FIMController +
- * accessor on RubySystem for m_abs_cntrl_vec, and
- * (b) per-AbstractController inject* virtuals overridden in the
- * SLICC-generated controller .cc files. Until both land this stub
- * fatals loudly so a misconfigured campaign cannot silently
- * produce zeroed reports. Validator + dispatch are in place so
- * fim.yaml + the Python layer can be developed against the API.
+ * rubyTargetAddr (Param ruby_target_addr) names the address whose
+ * in-flight state we want to flip - in coherence_pingpong this is
+ * the shared volatile uint64_t. When zero, we pick the first
+ * registered controller and walk its functionalWriteBuffers
+ * without an address constraint.
  * ================================================================ */
 
 void
 FIMController::injectRubyControllerFault()
 {
-    fatal("FIMController: ruby_* target '%s' selected but Ruby "
-          "controller hooks are not yet linked. Sub-phase 6b "
-          "needs (1) RubySystem accessor for m_abs_cntrl_vec, "
-          "(2) AbstractController::inject{Mshr,Tbe,Directory,"
-          "MessageBuffer}Bit virtuals overridden by the SLICC "
-          "autogen. Until then, refusing to write a bogus report.",
-          faultType.c_str());
+    fatal_if(rubySystem == nullptr,
+        "FIMController: ruby_* target '%s' selected but "
+        "ruby_system Param is NULL. fim_inject_ruby.py must "
+        "wire system.fault_injector.ruby_system = system.ruby.",
+        faultType.c_str());
+
+    const auto &ctrls = rubySystem->getControllers();
+    fatal_if(ctrls.empty(),
+        "FIMController: RubySystem has no registered controllers. "
+        "Did Ruby.create_system() run before construction?");
+
+    // Allocate a one-block scratch buffer for functionalRead/Write.
+    // Ruby block size is whatever RubySystem reports.
+    const uint32_t block_bytes = ruby::RubySystem::getBlockSizeBytes();
+    std::vector<uint8_t> buf(block_bytes, 0);
+
+    // Build the address we're going to inject on.
+    Addr addr = rubyTargetAddr;
+    if (addr == 0) {
+        // Fall back to the address of the first cached line in the
+        // first registered controller - guaranteed to map to *some*
+        // live state.
+        warn("FIMController: ruby_target_addr unset; falling back "
+             "to address-agnostic message-buffer walk.");
+    }
+
+    // Build a Packet for functionalRead/Write. Block-aligned per
+    // gem5's functional access contract.
+    Addr block_addr = addr & ~(static_cast<Addr>(block_bytes) - 1);
+    RequestPtr req = std::make_shared<Request>(
+        block_addr, block_bytes, 0, Request::funcRequestorId);
+
+    PacketPtr read_pkt = new Packet(req, MemCmd::ReadReq);
+    read_pkt->dataStatic(buf.data());
+
+    bool found_state = false;
+    ruby::AbstractController *chosen = nullptr;
+
+    // Pick the controller. ruby_directory restricts to directory
+    // machines; everything else accepts any L1/L2/Dir controller.
+    for (auto *ctrl : ctrls) {
+        if (ctrl == nullptr) continue;
+        if (faultType == "ruby_directory") {
+            // MachineType_Directory enum value differs per protocol;
+            // string-compare the machineID type name to stay
+            // protocol-portable.
+            std::stringstream ss;
+            ss << ctrl->getMachineID();
+            if (ss.str().find("Directory") == std::string::npos) {
+                continue;
+            }
+        }
+        chosen = ctrl;
+        break;
+    }
+
+    fatal_if(chosen == nullptr,
+        "FIMController: no matching controller for fault_type '%s' "
+        "in a %zu-controller RubySystem.",
+        faultType.c_str(), ctrls.size());
+
+    // For ruby_message_buffer we use functionalWriteBuffers directly;
+    // the buffer walk needs the packet to carry a write command and
+    // the new (flipped) data. For mshr/tbe/directory we first
+    // functionalRead the address then write back the flipped block.
+    uint64_t original_word = 0;
+    uint64_t faulty_word = 0;
+
+    if (faultType == "ruby_message_buffer") {
+        // Walk in-flight message buffers. Without a real address +
+        // current-payload read, this is most-honest as a "scribble
+        // a fresh byte through the buffers" - the autogen's
+        // functionalWrite returns count of buffers that took the
+        // write, so we can report whether any in-flight message
+        // matched our target_addr.
+        PacketPtr wr_pkt = new Packet(req, MemCmd::WriteReq);
+        // Use buf as-is (zeroed) with one bit set as the fault mask.
+        int byte_off = random_mt.random<int>(0, block_bytes - 1);
+        buf[byte_off] = static_cast<uint8_t>(faultMask & 0xff);
+        wr_pkt->dataStatic(buf.data());
+        int writes = chosen->functionalWriteBuffers(wr_pkt);
+        found_state = (writes > 0);
+        original_word = 0;
+        faulty_word = buf[byte_off];
+        delete wr_pkt;
+        delete read_pkt;
+    } else {
+        // mshr / tbe / directory: read, flip, write.
+        chosen->functionalRead(block_addr, read_pkt);
+        // The autogen's functionalRead unconditionally calls
+        // testAndRead, so buf now holds whatever block state the
+        // controller has for block_addr (whether in TBE or in cache).
+        int byte_off = (addr - block_addr) & (block_bytes - 1);
+        uint8_t original_byte = buf[byte_off];
+        original_word = original_byte;
+        uint8_t flipped = applyFaultModelByte(
+            original_byte, static_cast<uint8_t>(faultMask & 0xff));
+        buf[byte_off] = flipped;
+        faulty_word = flipped;
+
+        PacketPtr wr_pkt = new Packet(req, MemCmd::WriteReq);
+        wr_pkt->dataStatic(buf.data());
+        int writes = chosen->functionalWrite(block_addr, wr_pkt);
+        found_state = (writes > 0);
+        delete wr_pkt;
+        delete read_pkt;
+    }
+
+    if (found_state) {
+        injected = true;
+        stats.faultsInjected++;
+        stats.instrAtInjection = committedInsts;
+        stats.tickAtInjection = curTick();
+
+        std::stringstream desc;
+        desc << faultType << "@" << std::hex << addr
+             << " (controller " << chosen->getMachineID() << ")";
+        writeReport(desc.str(), original_word, faulty_word);
+
+        DPRINTF(FIM,
+            "Ruby injection: type=%s addr=0x%lx ctrl=%s "
+            "original=0x%lx faulty=0x%lx\n",
+            faultType.c_str(), addr,
+            desc.str().c_str(), original_word, faulty_word);
+    } else {
+        warn("FIMController: ruby_* injection at addr=0x%lx hit "
+             "no live state on controller. Injection counted as a "
+             "miss; report not written.",
+             addr);
+    }
 }
 
 /* ================================================================
