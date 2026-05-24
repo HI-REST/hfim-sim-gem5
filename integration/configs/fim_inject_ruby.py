@@ -131,7 +131,33 @@ def parse_args():
                              "the shared-variable address in "
                              "coherence_pingpong.")
 
-    args = parser.parse_args()
+    # Phase-6 - swallow the classic-cache args that gem5_controller.py
+    # emits unconditionally. Ruby builds don't use these (the cache
+    # hierarchy is defined by SLICC + ruby_clock), but the controller
+    # forwards them for fim_inject.py compatibility. parse_known_args()
+    # ignores them gracefully rather than erroring at argparse layer.
+    parser.add_argument("--checkpoint-dir", type=str, default="",
+                        help="(Ignored on Ruby path; SE-mode boots fresh.)")
+    parser.add_argument("--checkpoint-restore", type=int, default=0,
+                        help="(Ignored on Ruby path.)")
+    parser.add_argument("--l1i-size", type=str, default="",
+                        help="(Ignored; Ruby cache geom comes from SLICC.)")
+    parser.add_argument("--l1i-assoc", type=str, default="",
+                        help="(Ignored; Ruby cache geom comes from SLICC.)")
+    parser.add_argument("--l1d-size", type=str, default="",
+                        help="(Ignored; Ruby cache geom comes from SLICC.)")
+    parser.add_argument("--l1d-assoc", type=str, default="",
+                        help="(Ignored; Ruby cache geom comes from SLICC.)")
+    parser.add_argument("--l2-size", type=str, default="",
+                        help="(Ignored; Ruby cache geom comes from SLICC.)")
+    parser.add_argument("--l2-assoc", type=str, default="",
+                        help="(Ignored; Ruby cache geom comes from SLICC.)")
+
+    # Use parse_known_args so any further pass-through flags the
+    # campaign layer adds in the future don't break the Ruby script.
+    args, unknown = parser.parse_known_args()
+    if unknown:
+        print(f"fim_inject_ruby.py: ignoring unknown args: {unknown}")
 
     if args.num_cpus < 2:
         print("WARNING: num_cpus<2 means zero coherence traffic; "

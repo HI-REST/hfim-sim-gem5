@@ -333,10 +333,12 @@ golden)
     shift
     ARCH="riscv64"
     GOLDEN_SIMULATOR=""
+    GOLDEN_GEM5_BINARY_OVERRIDE=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --arch) ARCH="$2"; shift 2 ;;
             --simulator) GOLDEN_SIMULATOR="$2"; shift 2 ;;
+            --gem5-binary) GOLDEN_GEM5_BINARY_OVERRIDE="$2"; shift 2 ;;
             *) shift ;;
         esac
     done
@@ -391,6 +393,12 @@ if locs:
     # bare-metal QEMU, producing 0 instructions + no checkpoint.
     GEM5_GOLDEN_ENV=""
     if [ "$GOLDEN_SIMULATOR" = "gem5" ]; then
+        # Phase-6 - --gem5-binary CLI override (used to swap in the
+        # MESI_Two_Level Ruby build). When omitted, falls through to
+        # the env or default.
+        if [ -n "$GOLDEN_GEM5_BINARY_OVERRIDE" ]; then
+            FIM_GEM5_BINARY="$GOLDEN_GEM5_BINARY_OVERRIDE"
+        fi
         : "${FIM_GEM5_BINARY:=~/nv-gem5/build/RISCV/gem5.opt}"
         # gem5 was built inside the container against libpython3.10;
         # FIM_GEM5_IMAGE switches GEM5Controller to docker_hostbin
@@ -434,6 +442,13 @@ campaign)
     ECC_POLICY_L1D=""
     ECC_POLICY_L1I=""
     ECC_POLICY_L2=""
+    # Phase-6: override gem5 binary path (e.g. point at the Ruby build
+    # build/RISCV_MESI_Two_Level/gem5.opt). Empty = use server default.
+    GEM5_BINARY_OVERRIDE=""
+    # Phase-6: campaign label tags the campaign_id (used by phase-6
+    # paired Ruby vs classic register-fault runs to land results in
+    # <bench>_ruby_<ts>/ vs <bench>_classic_<ts>/).
+    CAMPAIGN_LABEL=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --arch) ARCH="$2"; shift 2 ;;
@@ -442,6 +457,8 @@ campaign)
             --workers) WORKERS="$2"; shift 2 ;;
             --seed) SEED="$2"; shift 2 ;;
             --simulator) SIMULATOR="$2"; shift 2 ;;
+            --gem5-binary) GEM5_BINARY_OVERRIDE="$2"; shift 2 ;;
+            --label) CAMPAIGN_LABEL="$2"; shift 2 ;;
             --mem-backend) MEM_BACKEND="$2"; shift 2 ;;
             --cache-ecc) CACHE_ECC="true"; shift ;;
             --no-cache-ecc) CACHE_ECC="false"; shift ;;
@@ -670,6 +687,14 @@ if os.path.exists(fim_yaml):
         # Phase-0.7a.B A0.7.9: random-DRAM fallback opt-in.
         if 'memory_random_fallback' in fim_cfg:
             config['memory_random_fallback'] = fim_cfg['memory_random_fallback']
+        # Phase-6 Ruby coherence: target address + symbol passthrough.
+        # Either ruby_target_addr (explicit VA) or ruby_target_symbol
+        # (resolved at gem5 setup via ELF nm). When both omitted, the
+        # Gem5SimulatorController defaults the symbol to pingpong_var.
+        if 'ruby_target_addr' in fim_cfg:
+            config['ruby_target_addr'] = fim_cfg['ruby_target_addr']
+        if 'ruby_target_symbol' in fim_cfg:
+            config['ruby_target_symbol'] = fim_cfg['ruby_target_symbol']
 
 # Phase-0/1/2/4 — gem5 backend dispatch keys (only emitted when CLI flag set)
 # Legacy YAMLs (no --simulator flag) get no simulator_backend key →
@@ -684,6 +709,12 @@ if '$SIMULATOR':
         config.setdefault('gem5_binary', '~/nv-gem5/build/RISCV/gem5.opt')
         config.setdefault('inject_config', '$FIM_ROOT/fim-gem5-integration/configs/fim_inject.py')
         config.setdefault('golden_config', '$FIM_ROOT/fim-gem5-integration/configs/fim_golden.py')
+        # Phase-6 - --gem5-binary CLI override wins, e.g. to swap in
+        # the MESI_Two_Level Ruby build. Gem5SimulatorController.setup
+        # detects the Ruby flavour from this path and auto-swaps
+        # inject_config to fim_inject_ruby.py.
+        if '$GEM5_BINARY_OVERRIDE':
+            config['gem5_binary'] = '$GEM5_BINARY_OVERRIDE'
 if '$MEM_BACKEND':
     config['mem_backend'] = '$MEM_BACKEND'
 if '$DRAMSIM3_INI':
@@ -719,6 +750,10 @@ if '$ECC_POLICY_L1I':
     config['cache_ecc_policy_l1i'] = '$ECC_POLICY_L1I'
 if '$ECC_POLICY_L2':
     config['cache_ecc_policy_l2'] = '$ECC_POLICY_L2'
+# Phase-6: campaign_label suffixes the campaign_id so paired
+# Ruby vs classic runs end up in distinguishable result dirs.
+if '$CAMPAIGN_LABEL':
+    config['campaign_label'] = '$CAMPAIGN_LABEL'
 
 tmp = tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False,
     dir='$USER_BASE', prefix='campaign_')
@@ -730,6 +765,11 @@ print(tmp.name)
     # Phase-1+ gem5 backend — set env vars when --simulator gem5 selected
     GEM5_ENV=""
     if [ "$SIMULATOR" = "gem5" ]; then
+        # Phase-6 - --gem5-binary CLI override wins over env / default
+        # so a single invocation can swap RISCV/gem5.opt -> RISCV_MESI_Two_Level/gem5.opt.
+        if [ -n "$GEM5_BINARY_OVERRIDE" ]; then
+            FIM_GEM5_BINARY="$GEM5_BINARY_OVERRIDE"
+        fi
         # Server-side gem5.opt location
         : "${FIM_GEM5_BINARY:=~/nv-gem5/build/RISCV/gem5.opt}"
         # gem5.opt was built inside this container — runs against its libpython3.10.
@@ -763,10 +803,12 @@ run)
     # Extract arch + simulator for path construction and golden dispatch
     ARCH="riscv64"
     SIMULATOR_FOR_GOLDEN=""
+    RUN_GEM5_BINARY=""
     prev=""
     for arg in "$@"; do
         if [ "$prev" = "--arch" ]; then ARCH="$arg"; fi
         if [ "$prev" = "--simulator" ]; then SIMULATOR_FOR_GOLDEN="$arg"; fi
+        if [ "$prev" = "--gem5-binary" ]; then RUN_GEM5_BINARY="$arg"; fi
         prev="$arg"
     done
 
@@ -852,10 +894,17 @@ run)
 
     if [ "$GOLDEN_STALE" = true ]; then
         echo "── Running golden reference..."
+        # Phase-6 - pass --gem5-binary through so the golden runs on
+        # the same binary as the upcoming campaign (e.g. the Ruby
+        # MESI_Two_Level build for ruby_* campaigns). Without this
+        # paired Ruby vs classic campaigns would silently share a
+        # classic-cache golden, breaking the comparison.
+        GOLDEN_EXTRA_ARGS=()
+        [ -n "$RUN_GEM5_BINARY" ] && GOLDEN_EXTRA_ARGS+=(--gem5-binary "$RUN_GEM5_BINARY")
         if [ -n "$SIMULATOR_FOR_GOLDEN" ]; then
-            "$0" golden "$BENCH" --arch "$ARCH" --simulator "$SIMULATOR_FOR_GOLDEN"
+            "$0" golden "$BENCH" --arch "$ARCH" --simulator "$SIMULATOR_FOR_GOLDEN" "${GOLDEN_EXTRA_ARGS[@]}"
         else
-            "$0" golden "$BENCH" --arch "$ARCH"
+            "$0" golden "$BENCH" --arch "$ARCH" "${GOLDEN_EXTRA_ARGS[@]}"
         fi
         echo "$SOURCE_HASH" > "$GOLDEN_HASH_FILE"
         echo ""
