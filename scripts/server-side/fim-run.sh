@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Server-side FIM command — called by students via SSH
+# Server-side FIM command - called by students via SSH
 #
 # Installed at /opt/fim/fim-run.sh
 # Students call: ssh fim-<user>@server fim-run <command> [args]
@@ -68,6 +68,66 @@ _notify_file() {
 _get_latest_result() {
     local bench="$1" arch="${2:-riscv64}"
     ls -td "$USER_BASE/results/${bench}_${arch}_"* 2>/dev/null | head -1
+}
+
+# ── Gateway dispatch (phase-A1) ──────────────────────────────────
+# Submit a campaign config to the server-side API gateway over its Unix
+# domain socket and stream the runner's stdout back to the caller, so the
+# student sees the same output as a direct run. Returns the runner's
+# return code (non-zero -> caller falls back to direct exec).
+#
+# The gateway runs the SAME fim/scripts/run_campaign.py on the SAME
+# $CONFIG; this only changes WHO spawns it (the API process vs this shell).
+# Requires: curl with --unix-socket, python3 for JSON encode/parse.
+_dispatch_via_gateway() {
+    local config="$1" gem5_env="$2"
+    local sock="${FIM_SOCKET_PATH:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/fim/api.sock}"
+
+    # Build the JSON body: config path + optional gem5 env overlay. The user
+    # is the account fim-run runs as; the ledger keys per-injection rows on it
+    # (an empty user makes the gateway skip the campaign row, so the runs FK
+    # would fail and persistence would silently record nothing).
+    local user
+    user="$(id -un)"
+    local body
+    body=$(.venv/bin/python3 -c "
+import json, sys
+env = {}
+for kv in sys.argv[2].split():
+    if '=' in kv:
+        k, v = kv.split('=', 1)
+        env[k] = v
+print(json.dumps({'config_path': sys.argv[1], 'env': env, 'user': sys.argv[3]}))
+" "$config" "$gem5_env" "$user")
+
+    # Submit -> get campaign_id.
+    local cid
+    cid=$(curl -sS --unix-socket "$sock" \
+        -X POST "http://localhost/v1/campaigns" \
+        -H "Content-Type: application/json" \
+        -d "$body" \
+        | .venv/bin/python3 -c "import json,sys; print(json.load(sys.stdin).get('campaign_id',''))")
+    [ -n "$cid" ] || return 1
+
+    # Stream stdout: decode SSE 'line' frames; stop on the 'done' frame,
+    # propagating its return code.
+    curl -sS -N --unix-socket "$sock" \
+        "http://localhost/v1/campaigns/${cid}/stream" \
+        | .venv/bin/python3 -c "
+import json, sys
+rc = 0
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw.startswith('data:'):
+        continue
+    payload = json.loads(raw[len('data:'):].strip())
+    if 'line' in payload:
+        print(payload['line'], flush=True)
+    elif payload.get('event') == 'done':
+        rc = int(payload.get('rc', 0))
+        break
+sys.exit(rc)
+"
 }
 
 _summarize_csv() {
@@ -223,10 +283,13 @@ for i, camp in enumerate(campaigns):
     seed = cfg.get('seed', 42)
     section = cfg.get('section', '')
     workers = cfg.get('workers', 1)
+    simulator = cfg.get('simulator', '')
 
     label = f'{bench} ({fault}'
     if section:
         label += f', {section}'
+    if simulator:
+        label += f', {simulator}'
     label += f', n={injections}, seed={seed})'
 
     print(f'── [{i+1}/{total}] {label}')
@@ -234,28 +297,45 @@ for i, camp in enumerate(campaigns):
     # build args
     args = ['$0', 'run', bench, '--arch', arch, '-n', str(injections),
             '--fault', fault, '--seed', str(seed), '--workers', str(workers)]
+    if simulator:
+        args += ['--simulator', simulator]
 
-    # for memory with section, we need to write a temp fim.yaml override
+    # for memory with section, write a temp fim.yaml override, then restore
+    # the original afterwards so the benchmark dir is not mutated across entries
+    fim_yaml_path = None
+    saved_yaml = None
     if fault == 'memory' and section:
         bench_dir = '$USER_BASE/benchmarks/' + bench
         fim_yaml_path = os.path.join(bench_dir, 'fim.yaml')
 
-        # read existing fim.yaml if present
+        # read existing fim.yaml if present (and remember it for restore)
         existing = {}
         if os.path.exists(fim_yaml_path):
             with open(fim_yaml_path) as f:
-                existing = yaml.safe_load(f) or {}
+                saved_yaml = f.read()
+            existing = yaml.safe_load(saved_yaml) or {}
 
-        # add/override memory section
-        existing['target_types'] = ['memory']
-        existing['memory_start'] = section
-        existing['memory_end'] = section
+        # set the modern memory-section vocabulary; drop any stale keys so a
+        # leftover register/range config from a prior edit cannot leak through
+        existing['fault'] = 'memory'
+        existing['section'] = section
+        for stale in ('target_types', 'fault_target', 'memory_start',
+                      'memory_end', 'target_registers'):
+            existing.pop(stale, None)
 
-        # write back
         with open(fim_yaml_path, 'w') as f:
             yaml.dump(existing, f, default_flow_style=False)
 
-    result = subprocess.run(args, cwd=os.getcwd())
+    try:
+        result = subprocess.run(args, cwd=os.getcwd())
+    finally:
+        # restore the benchmark's original fim.yaml
+        if fim_yaml_path is not None:
+            if saved_yaml is not None:
+                with open(fim_yaml_path, 'w') as f:
+                    f.write(saved_yaml)
+            elif os.path.exists(fim_yaml_path):
+                os.remove(fim_yaml_path)
 
     # find latest result for this benchmark
     import glob
@@ -289,7 +369,7 @@ print(f'Batch complete: {total} campaigns')
 
     # send notifications for each completed campaign
     grep "^NOTIFY|" /tmp/fim_batch_$$.log 2>/dev/null | while IFS='|' read -r _ bench total summary csv_path; do
-        _notify_message "✓ $bench — $total
+        _notify_message "✓ $bench - $total
 $summary"
         _notify_file "$csv_path" "$bench ($total)"
     done
@@ -511,7 +591,7 @@ campaign)
     BENCH_DIR="$USER_BASE/benchmarks/$BENCH"
     # When the gem5 backend is selected, point at the SE-mode-built ELF
     # (suffix _gem5, no bare-metal startup). Falls back gracefully to the
-    # legacy ELF if the gem5 variant doesn't exist yet — caller gets a
+    # legacy ELF if the gem5 variant doesn't exist yet - caller gets a
     # clear "ELF not found" pointing at the right path.
     if [ "$SIMULATOR" = "gem5" ]; then
         ELF="$BENCH_DIR/build/${BENCH}_${ARCH}_gem5.elf"
@@ -618,13 +698,21 @@ if os.path.exists(fim_yaml):
             config['memory_start'] = fim_cfg['memory_start']
         if 'memory_end' in fim_cfg:
             config['memory_end'] = fim_cfg['memory_end']
+        # section is sugar for a whole-section memory window; apply_defaults()
+        # expands it into memory_start/memory_end. It must survive the
+        # passthrough or a memory fault using section in fim.yaml loses the
+        # window and validation fails with memory_start is required.
+        if 'section' in fim_cfg:
+            config['section'] = fim_cfg['section']
+        if 'fault' in fim_cfg:
+            config['fault'] = fim_cfg['fault']
         if 'target_types' in fim_cfg:
             config['target_types'] = fim_cfg['target_types']
         if 'serial_pty' in fim_cfg:
             config['serial_pty'] = fim_cfg['serial_pty']
         if 'serial_feeder_cmd' in fim_cfg:
             config['serial_feeder_cmd'] = fim_cfg['serial_feeder_cmd']
-        # phase-0.95 — fim.yaml passthrough for campaign-shape knobs.
+        # phase-0.95 - fim.yaml passthrough for campaign-shape knobs.
         # Each key below was previously hard-coded above (or unreachable)
         # which blocked phase-0.5b live gates A0.5.2 / .7 / .8 / .10 / .12.
         # The fim.yaml value wins over the hard-coded default when present.
@@ -632,13 +720,13 @@ if os.path.exists(fim_yaml):
             # A0.5.2 (x0 must be in pool), A0.5.10 (float-register pool).
             config['target_registers'] = fim_cfg['target_registers']
         if 'allow_zero_register' in fim_cfg:
-            # A0.5.2 opt-in — see fim/campaigns/register_campaign.py
+            # A0.5.2 opt-in - see fim/campaigns/register_campaign.py
             config['allow_zero_register'] = fim_cfg['allow_zero_register']
         if 'fault_model' in fim_cfg:
-            # A0.5.7 / A0.5.8 — stuck_at_0 / stuck_at_1 selection.
+            # A0.5.7 / A0.5.8 - stuck_at_0 / stuck_at_1 selection.
             config['fault_model'] = fim_cfg['fault_model']
         if 'injection_timeout' in fim_cfg:
-            # A0.5.12 — separate per-injection wall-clock budget from the
+            # A0.5.12 - separate per-injection wall-clock budget from the
             # golden timeout. Avoids the int(t*multiplier) truncation
             # dead-end documented in plans/phases/phase-0.5b-live-trust/HANDOFF.md.
             config['injection_timeout'] = fim_cfg['injection_timeout']
@@ -696,7 +784,7 @@ if os.path.exists(fim_yaml):
         if 'ruby_target_symbol' in fim_cfg:
             config['ruby_target_symbol'] = fim_cfg['ruby_target_symbol']
 
-# Phase-0/1/2/4 — gem5 backend dispatch keys (only emitted when CLI flag set)
+# Phase-0/1/2/4 - gem5 backend dispatch keys (only emitted when CLI flag set)
 # Legacy YAMLs (no --simulator flag) get no simulator_backend key →
 # base_campaign.py:284 resolves to qemu unchanged.
 if '$SIMULATOR':
@@ -705,7 +793,7 @@ if '$SIMULATOR':
     # Gem5SimulatorController can find its config scripts and binary.
     if '$SIMULATOR' == 'gem5':
         import os as _os
-        # Server-side defaults — point at the deployed gem5 build
+        # Server-side defaults - point at the deployed gem5 build
         config.setdefault('gem5_binary', '~/nv-gem5/build/RISCV/gem5.opt')
         config.setdefault('inject_config', '$FIM_ROOT/fim-gem5-integration/configs/fim_inject.py')
         config.setdefault('golden_config', '$FIM_ROOT/fim-gem5-integration/configs/fim_golden.py')
@@ -762,7 +850,7 @@ tmp.close()
 print(tmp.name)
 ")
 
-    # Phase-1+ gem5 backend — set env vars when --simulator gem5 selected
+    # Phase-1+ gem5 backend - set env vars when --simulator gem5 selected
     GEM5_ENV=""
     if [ "$SIMULATOR" = "gem5" ]; then
         # Phase-6 - --gem5-binary CLI override wins over env / default
@@ -772,7 +860,7 @@ print(tmp.name)
         fi
         # Server-side gem5.opt location
         : "${FIM_GEM5_BINARY:=~/nv-gem5/build/RISCV/gem5.opt}"
-        # gem5.opt was built inside this container — runs against its libpython3.10.
+        # gem5.opt was built inside this container - runs against its libpython3.10.
         # Setting FIM_GEM5_IMAGE switches the controller to docker_hostbin mode
         # which bind-mounts the host gem5 dir into the container.
         : "${FIM_GEM5_IMAGE:=ghcr.io/gem5/ubuntu-22.04_all-dependencies:v23-0}"
@@ -783,7 +871,24 @@ print(tmp.name)
     fi
 
     echo "Running campaign: $BENCH ($INJECTIONS injections, $FAULT_TYPE, $WORKERS workers)"
-    env $GEM5_ENV .venv/bin/python3 fim/scripts/run_campaign.py "$CONFIG" 2>&1
+    # ── Campaign dispatch ────────────────────────────────────────────
+    # Default (FIM_USE_GATEWAY unset) is the legacy direct exec -- byte
+    # identical to pre-gateway behaviour, the Stage-1 rollback path.
+    # When FIM_USE_GATEWAY=1 and the API socket exists, the campaign is
+    # submitted to the server-side gateway, which spawns the SAME runner
+    # on the SAME config. The student sees identical streamed stdout.
+    # phase-A1-api-gateway, FUTURE_WORKS_ARCHITECTURE.md sec 16/17.
+    FIM_SOCKET_PATH="${FIM_SOCKET_PATH:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/fim/api.sock}"
+    if [ "${FIM_USE_GATEWAY:-0}" = "1" ] && [ -S "$FIM_SOCKET_PATH" ]; then
+        if _dispatch_via_gateway "$CONFIG" "$GEM5_ENV"; then
+            :
+        else
+            echo "Gateway dispatch failed; falling back to direct run." >&2
+            env $GEM5_ENV .venv/bin/python3 fim/scripts/run_campaign.py "$CONFIG" 2>&1
+        fi
+    else
+        env $GEM5_ENV .venv/bin/python3 fim/scripts/run_campaign.py "$CONFIG" 2>&1
+    fi
     rm -f "$CONFIG"
 
     # Snapshot source into result for reproducibility
@@ -842,8 +947,8 @@ run)
     # Compute source hash for staleness detection.
     #
     # Hashes two inputs so the golden gets regenerated whenever either changes:
-    #   (a) Benchmark source files — change ⇒ workload changed.
-    #   (b) Framework files that decide what the golden looks like — change ⇒
+    #   (a) Benchmark source files - change ⇒ workload changed.
+    #   (b) Framework files that decide what the golden looks like - change ⇒
     #       capture logic changed, prior golden is stale even though the
     #       benchmark source did not.
     #
@@ -875,7 +980,7 @@ run)
     fi
     echo ""
 
-    # Golden — rerun if missing or source changed since last golden
+    # Golden - rerun if missing or source changed since last golden
     GOLDEN_HASH_FILE="$GOLDEN/.source_hash"
     GOLDEN_STALE=false
     if [ ! -f "$GOLDEN/trace.json" ]; then
@@ -888,7 +993,7 @@ run)
             GOLDEN_STALE=true
         fi
     else
-        # Golden exists but no hash file — save current hash for future checks
+        # Golden exists but no hash file - save current hash for future checks
         echo "$SOURCE_HASH" > "$GOLDEN_HASH_FILE"
     fi
 
@@ -1035,7 +1140,7 @@ NOTIFYEOF
 
 # ── Help ──────────────────────────────────────────────────────────
 help|--help|-h|*)
-    echo "FIM — Fault Injection Manager"
+    echo "FIM - Fault Injection Manager"
     echo ""
     echo "Commands:"
     echo "  fim-run list                              List your benchmarks"
