@@ -7,7 +7,12 @@
 
 #include "fim/ultra_injector.hh"
 
+#include <iterator>
+#include <set>
+#include <vector>
+
 #include "arch/riscv/regs/int.hh"
+#include "base/intmath.hh"
 #include "cpu/o3/cpu.hh"
 #include "cpu/o3/dyn_inst.hh"
 #include "cpu/o3/iew.hh"
@@ -49,8 +54,40 @@ UltraInjector::injectPhysRegFile(
     auto &regFile = cpu->regFile;
     int numIntRegs = regFile.getNumIntRegs();
 
+    // Phase-1.3b (audit B6): only physical registers that currently
+    // back architectural state are valid targets. A flip in an
+    // unallocated physreg is architecturally invisible and silently
+    // inflates the masked rate. Enumerate the mapped set from both
+    // the speculative and committed rename maps rather than probing
+    // free-list internals (no cheap membership test exists).
+    std::set<int> mapped_candidates;
+    const int numArchIntRegs =
+        static_cast<int>(RiscvISA::intRegClass.numRegs());
+    for (int r = 0; r < numArchIntRegs; r++) {
+        RegId archReg = RiscvISA::intRegClass[r];
+        auto *spec = cpu->renameMap[0].lookup(archReg);
+        auto *comm = cpu->commitRenameMap[0].lookup(archReg);
+        if (spec) mapped_candidates.insert(spec->index());
+        if (comm) mapped_candidates.insert(comm->index());
+    }
+
+    if (mapped_candidates.empty()) {
+        result.details = "No allocated integer physical registers found";
+        return result;
+    }
+
+    // An explicit index is honoured only when currently allocated.
+    if (phys_reg_idx >= 0 &&
+            mapped_candidates.count(phys_reg_idx) == 0) {
+        result.details = csprintf(
+            "phys_reg_idx %d is not currently allocated", phys_reg_idx);
+        return result;
+    }
     if (phys_reg_idx < 0) {
-        phys_reg_idx = random_mt.random<int>(0, numIntRegs - 1);
+        auto it = mapped_candidates.begin();
+        std::advance(it,
+            random_mt.random<int>(0, mapped_candidates.size() - 1));
+        phys_reg_idx = *it;
     }
 
     if (phys_reg_idx >= (int)numIntRegs) {
@@ -95,16 +132,33 @@ UltraInjector::injectPhysRegFile(
  * register points to a different physical register. This is
  * incredibly dangerous: subsequent reads of arch reg X silently
  * return the value of a different physical register.
+ *
+ * Phase-1.3b (audit B5): x0 refused unless explicitly allowed.
+ * KNOWN SIDE EFFECTS (documented, not fixed): the stolen physical
+ * register is not removed from the free list and may be handed out
+ * again by normal rename; the displaced register is never returned.
+ * This is a deliberate structural fault, not an invariant-
+ * preserving mutation -- downstream analysis must treat post-injection
+ * rename state as corrupted-by-design.
  * ================================================================ */
 
 UltraInjector::InjectionResult
 UltraInjector::injectRenameMap(
-    o3::CPU *cpu, int arch_reg_idx, int thread_id)
+    o3::CPU *cpu, int arch_reg_idx, int thread_id, bool allow_x0)
 {
     InjectionResult result = {false, "", 0, 0, ""};
 
     if (!cpu) {
         result.details = "CPU is null";
+        return result;
+    }
+
+    // Phase-1.3b (audit B5): x0 is hardwired to zero by the ISA.
+    // Refuse unless the campaign explicitly opts in via targetName
+    // "x0!" (parsed by FIMController::injectUltraFault).
+    if (arch_reg_idx == 0 && !allow_x0) {
+        result.details = "x0 is hardwired-zero; refusing rename-map "
+                         "injection (pass targetName 'x0!' to force)";
         return result;
     }
 
@@ -190,10 +244,29 @@ UltraInjector::injectCacheTag(BaseCache *cache, uint64_t fault_mask)
     Addr originalTag = blk->getTag();
     Addr faultyTag;
 
+    // Phase-1.3b (audit B7): bound random flips to the usable tag
+    // width. The tag only stores address bits above tagShift, and no
+    // real access can produce a tag wider than the address space --
+    // flipping bits beyond the usable tag width creates phantom tags
+    // that can never false-hit, skewing the fault population toward
+    // guaranteed misses. tagShift itself is protected; the public
+    // extractTag() on the widest possible address yields the max tag,
+    // whose bit width IS the usable tag width.
+    const int tag_bits =
+        gem5::floorLog2(tags->extractTag(~static_cast<Addr>(0))) + 1;
+    if (tag_bits <= 0 || tag_bits >= 64) {
+        result.details = csprintf(
+            "unusable tag geometry: derived tag_bits=%d", tag_bits);
+        return result;
+    }
+
     if (fault_mask == 0) {
-        // Random single bit in the tag
-        int bit = random_mt.random<int>(0, 63);
+        int bit = random_mt.random<int>(0, tag_bits - 1);
         fault_mask = uint64_t(1) << bit;
+    } else if (fault_mask >> tag_bits) {
+        warn("FIM CacheTag: explicit mask 0x%016lx exceeds usable "
+             "tag width %d bits; applying unclamped (phantom-tag "
+             "semantics)", fault_mask, tag_bits);
     }
     faultyTag = originalTag ^ fault_mask;
 
@@ -206,7 +279,8 @@ UltraInjector::injectCacheTag(BaseCache *cache, uint64_t fault_mask)
     result.faulty_value = faultyTag;
     result.details = csprintf("Tag corrupted: 0x%016lx -> 0x%016lx. "
                                "Block at wrong address, will cause false hit or "
-                               "silent miss.", originalTag, faultyTag);
+                               "silent miss. (usable tag bits: %d)",
+                               originalTag, faultyTag, tag_bits);
 
     DPRINTF(FIM, "UltraInjector CacheTag: set=%d way=%d tag 0x%016lx -> "
             "0x%016lx\n", blk->getSet(), blk->getWay(), originalTag, faultyTag);
@@ -250,9 +324,24 @@ UltraInjector::injectCacheTagShadow(BaseCache *cache, uint64_t fault_mask)
         random_mt.random<int>(0, validBlocks.size() - 1)];
 
     Addr originalTag = blk->getTag();
+
+    // Phase-1.3b (audit B7): same width-aware bounding as
+    // injectCacheTag -- see the rationale there.
+    const int tag_bits =
+        gem5::floorLog2(tags->extractTag(~static_cast<Addr>(0))) + 1;
+    if (tag_bits <= 0 || tag_bits >= 64) {
+        result.details = csprintf(
+            "unusable tag geometry: derived tag_bits=%d", tag_bits);
+        return result;
+    }
+
     if (fault_mask == 0) {
-        int bit = random_mt.random<int>(0, 63);
+        int bit = random_mt.random<int>(0, tag_bits - 1);
         fault_mask = uint64_t(1) << bit;
+    } else if (fault_mask >> tag_bits) {
+        warn("FIM CacheTagShadow: explicit mask 0x%016lx exceeds usable "
+             "tag width %d bits; applying unclamped (phantom-tag "
+             "semantics)", fault_mask, tag_bits);
     }
 
     // Register WITHOUT setTag - tag stays clean in storage; the
@@ -377,11 +466,15 @@ UltraInjector::injectCoherenceState(BaseCache *cache)
 }
 
 /* ================================================================
- * Target C: ROB Entry Corruption
+ * Target C: ROB Entry Corruption (ready-bits flip)
  *
- * Iterates the ROB instList, picks a random in-flight instruction,
- * and corrupts its destination register index. When this instruction
- * commits, its result writes to the wrong register.
+ * Phase-1.3b (audit B1): this target flips the source-readiness
+ * bitmap (`readyRegs`) of a random in-flight instruction. An entry
+ * whose readiness bits are forced may issue BEFORE its operands
+ * resolve, reading stale physical register contents in a
+ * timing-dependent way. It does NOT corrupt the destination
+ * register index -- earlier docblocks claimed so and were wrong.
+ * Reported as rob_readybits[...].
  * ================================================================ */
 
 UltraInjector::InjectionResult
@@ -414,7 +507,9 @@ UltraInjector::injectROB(o3::CPU *cpu, int thread_id)
     uint8_t original = inst->readyRegs;
     inst->readyRegs = original ^ 0xFF;
 
-    result = {true, csprintf("rob[tid=%d,idx=%d/%d]", thread_id, targetIdx, robSize),
+    result = {true,
+              csprintf("rob_readybits[tid=%d,idx=%d/%d]",
+                       thread_id, targetIdx, robSize),
               original, (uint64_t)(original ^ 0xFF),
               csprintf("ROB entry %d/%d readyRegs flipped. destReg=%s",
                        targetIdx, robSize,
@@ -427,8 +522,16 @@ UltraInjector::injectROB(o3::CPU *cpu, int thread_id)
 /* ================================================================
  * Target D: LSQ Store Data Corruption
  *
- * Accesses the store queue directly, finds a pending store,
- * and corrupts the physical register holding its data source.
+ * Accesses the store queue directly, takes the oldest pending
+ * store (CircularQueue::front() == head on this tree), and corrupts
+ * the physical register holding its data source.
+ *
+ * Phase-1.3b (audit B2): the source is resolved through the store
+ * instruction's OWN rename-time mapping (renamedSrcIdx) instead of
+ * a fresh commitRenameMap lookup. The old lookup returned whatever
+ * currently backs the architectural register at injection time --
+ * possibly unrelated to this store's data, silently mis-targeting
+ * the fault.
  * ================================================================ */
 
 UltraInjector::InjectionResult
@@ -445,16 +548,17 @@ UltraInjector::injectLSQ(o3::CPU *cpu, uint64_t fault_mask, int thread_id)
         return result;
     }
 
-    // Get the oldest store's instruction
+    // Get the oldest store's instruction (head of the circular queue)
     auto &sqEntry = storeQueue.front();
     auto inst = sqEntry.instruction();
     if (!inst) { result.details = "SQ front has no instruction"; return result; }
 
     // Corrupt the data by modifying the source physical register
-    // that this store will read when it executes
+    // that this store will read when it executes -- resolved via the
+    // instruction's rename-time mapping.
     if (inst->numSrcRegs() > 0) {
         const RegId &srcReg = inst->srcRegIdx(0);
-        PhysRegIdPtr physSrc = cpu->commitRenameMap[thread_id].lookup(srcReg);
+        PhysRegIdPtr physSrc = inst->renamedSrcIdx(0);
         if (physSrc) {
             RegVal original = cpu->regFile.getReg(physSrc);
             RegVal faulty = original ^ fault_mask;
@@ -476,10 +580,14 @@ UltraInjector::injectLSQ(o3::CPU *cpu, uint64_t fault_mask, int thread_id)
 }
 
 /* ================================================================
- * Target E: Branch Predictor RAS Corruption
+ * Target E: Branch Predictor RAS Corruption (pop variant)
  *
- * Directly corrupts the RAS addrStack by modifying the top entry's
- * target address. Next function return will jump to wrong location.
+ * Phase-1.3b (audit B3): this target POPS 1-3 entries off the RAS.
+ * The next returns mispredict toward stale/empty targets -- a
+ * structural perturbation of the return-stack contents, NOT a
+ * bit-flip of a predicted target address. Reported as
+ * branch_pred.ras_pop so downstream analysis can distinguish it
+ * from address-corruption fault models.
  * ================================================================ */
 
 UltraInjector::InjectionResult
@@ -523,7 +631,7 @@ UltraInjector::injectBranchPredictor(BaseCPU *cpu, const std::string &bp_target)
     const PCStateBase *newTop = ras.empty() ? nullptr : ras.top();
     Addr newAddr = newTop ? newTop->instAddr() : 0;
 
-    result = {true, "branch_pred.ras",
+    result = {true, "branch_pred.ras_pop",
               originalAddr, newAddr,
               csprintf("RAS popped %d entries: 0x%016lx -> 0x%016lx. "
                        "Next %d returns will mispredict.",
@@ -536,14 +644,23 @@ UltraInjector::injectBranchPredictor(BaseCPU *cpu, const std::string &bp_target)
 /* ================================================================
  * Target H: TLB PPN Corruption
  *
- * Accesses the TLB's internal entry vector, finds a valid entry,
- * and flips bits in its physical page number. This causes all
- * subsequent accesses to that virtual page to silently go to
- * the wrong physical memory.
+ * Accesses the TLB's internal entry vector, picks a random VALID
+ * entry, and flips a bit in its physical page number within the
+ * real physical address width. This causes subsequent accesses to
+ * that virtual page to silently go to the wrong physical memory.
+ *
+ * Phase-1.3b (audit B4) fixes:
+ *  - tlb_target is honoured: "itlb"/"itb"/"inst" select the ITLB;
+ *    everything else (including empty) keeps the legacy DTB default.
+ *  - Selection is uniform-random among ALL entries with pte.v set;
+ *    the old first-hit scan biased against paddr==0 mappings.
+ *  - Flip range is [pageShift, pa_bits): flips stay inside mappable
+ *    PA space instead of creating unreachable pages (abort/hang).
  * ================================================================ */
 
 UltraInjector::InjectionResult
-UltraInjector::injectTLB(BaseCPU *cpu, const std::string &tlb_target)
+UltraInjector::injectTLB(BaseCPU *cpu, const std::string &tlb_target,
+                         int pa_bits)
 {
     InjectionResult result = {false, "", 0, 0, ""};
 
@@ -553,43 +670,65 @@ UltraInjector::injectTLB(BaseCPU *cpu, const std::string &tlb_target)
     auto *mmu = tc->getMMUPtr();
     if (!mmu) { result.details = "MMU is null"; return result; }
 
-    auto *dtb = static_cast<RiscvISA::TLB*>(mmu->dtb);
-    if (!dtb) { result.details = "DTB is null"; return result; }
+    bool use_itlb = (tlb_target == "itlb" || tlb_target == "itb" ||
+                     tlb_target == "inst");
+    RiscvISA::TLB *target_tlb = static_cast<RiscvISA::TLB*>(
+        use_itlb ? mmu->itb : mmu->dtb);
+    if (!target_tlb) {
+        result.details = csprintf("%s is null",
+                                  use_itlb ? "ITB" : "DTB");
+        return result;
+    }
+    const char *which = use_itlb ? "itlb" : "dtlb";
 
     // Access the internal TLB entry vector
-    auto &tlbEntries = dtb->tlb;
+    auto &tlbEntries = target_tlb->tlb;
     if (tlbEntries.empty()) {
-        result.details = "TLB has no entries";
+        result.details = csprintf("%s has no entries", which);
         return result;
     }
 
-    // Find a valid entry (non-zero paddr)
-    RiscvISA::TlbEntry *target = nullptr;
-    int targetIdx = -1;
+    // Valid entries have pte.v set. Uniform-random among all of them.
+    std::vector<size_t> validIdxs;
     for (size_t i = 0; i < tlbEntries.size(); i++) {
-        if (tlbEntries[i].paddr != 0) {
-            target = &tlbEntries[i];
-            targetIdx = i;
-            break;
+        if (tlbEntries[i].pte.v) {
+            validIdxs.push_back(i);
         }
     }
 
-    if (!target) {
-        result.details = "No valid TLB entry found (all paddr=0)";
+    if (validIdxs.empty()) {
+        result.details = csprintf("no valid %s entries (pte.v unset)",
+                                  which);
         return result;
     }
 
+    RiscvISA::TlbEntry *target =
+        &tlbEntries[validIdxs[
+            random_mt.random<int>(0, validIdxs.size() - 1)]];
+    int targetIdx = static_cast<int>(target - &tlbEntries[0]);
+
+    // Page-offset bits never participate in a PPN flip.
+    const int pageShift = 12;  // Sv39 base page
+    if (pa_bits <= 0) {
+        pa_bits = 48;  // conservative Sv39 fallback; flagged in report
+    }
+
     Addr originalPaddr = target->paddr;
-    int bit = random_mt.random<int>(12, 40);  // Page-aligned bits only
+    int bit = random_mt.random<int>(pageShift, pa_bits - 1);
     target->paddr = originalPaddr ^ (Addr(1) << bit);
 
-    result = {true, csprintf("tlb[idx=%d,vpn=0x%lx]", targetIdx, target->vaddr),
+    result = {true,
+              csprintf("%s[idx=%d,vpn=0x%lx]", which, targetIdx,
+                       target->vaddr),
               originalPaddr, target->paddr,
-              csprintf("TLB PPN bit %d flipped: 0x%016lx -> 0x%016lx. "
+              csprintf("%s PPN bit %d flipped: 0x%016lx -> 0x%016lx. "
                        "VPN 0x%lx now maps to wrong physical page.",
-                       bit, originalPaddr, target->paddr, target->vaddr)};
-    DPRINTF(FIM, "UltraInjector TLB: idx=%d vpn=0x%lx paddr 0x%016lx -> 0x%016lx\n",
-            targetIdx, target->vaddr, originalPaddr, target->paddr);
+                       which, bit, originalPaddr, target->paddr,
+                       target->vaddr)};
+    DPRINTF(FIM, "UltraInjector TLB[%s]: idx=%d vpn=0x%lx paddr "
+            "0x%016lx -> 0x%016lx\n",
+            which, targetIdx, target->vaddr, originalPaddr,
+            target->paddr);
     return result;
 }
 

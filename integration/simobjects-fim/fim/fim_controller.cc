@@ -15,6 +15,7 @@
 
 #include "base/logging.hh"
 #include "base/random.hh"
+#include "base/intmath.hh"
 #include "base/trace.hh"
 #include "cpu/thread_context.hh"
 #include "arch/riscv/regs/int.hh"
@@ -966,6 +967,15 @@ FIMController::injectUltraFault()
 {
     UltraInjector::InjectionResult result;
 
+    // Phase-1.3b: derive the physical-address width for targets whose
+    // sane flip range depends on it (TLB PPNs). Cache-tag targets
+    // self-derive their width via extractTag(). Falls back to 48 bits
+    // when no memory handle exists (flagged in reports).
+    int pa_bits = 48;
+    if (mem) {
+        pa_bits = floorLog2(mem->getAddrRange().size());
+    }
+
     if (faultType == "phys_reg") {
         auto *o3cpu = dynamic_cast<o3::CPU*>(cpu);
         fatal_if(!o3cpu, "phys_reg injection requires DerivO3CPU");
@@ -975,10 +985,20 @@ FIMController::injectUltraFault()
     } else if (faultType == "rename_map") {
         auto *o3cpu = dynamic_cast<o3::CPU*>(cpu);
         fatal_if(!o3cpu, "rename_map injection requires DerivO3CPU");
-        auto it = intRegMap.find(targetName);
+        // Phase-1.3b (audit B5): targetName "x0!" is the explicit
+        // opt-in that allows corrupting x0's mapping; plain "x0" (and
+        // the random draw, which now starts at x1) refuses.
+        bool allow_x0 = false;
+        std::string reg_name = targetName;
+        if (!reg_name.empty() && reg_name.back() == '!') {
+            allow_x0 = true;
+            reg_name.pop_back();
+        }
+        auto it = intRegMap.find(reg_name);
         int archIdx = (it != intRegMap.end()) ? it->second :
-                      random_mt.random<int>(0, 31);
-        result = UltraInjector::injectRenameMap(o3cpu, archIdx);
+                      random_mt.random<int>(1, 31);
+        result = UltraInjector::injectRenameMap(
+            o3cpu, archIdx, /*thread_id=*/0, allow_x0);
 
     } else if (faultType == "cache_tag") {
         fatal_if(!targetCache, "cache_tag injection requires target_cache");
@@ -989,7 +1009,8 @@ FIMController::injectUltraFault()
         // Registers a shadow-map entry; BaseTags::findBlock applies
         // the parity verdict on the next lookup.
         fatal_if(!targetCache, "cache_tag_parity requires target_cache");
-        result = UltraInjector::injectCacheTagShadow(targetCache, faultMask);
+        result = UltraInjector::injectCacheTagShadow(targetCache,
+                                                     faultMask);
 
     } else if (faultType == "coherence") {
         fatal_if(!targetCache, "coherence injection requires target_cache");
@@ -1009,7 +1030,7 @@ FIMController::injectUltraFault()
         result = UltraInjector::injectBranchPredictor(cpu, targetName);
 
     } else if (faultType == "tlb") {
-        result = UltraInjector::injectTLB(cpu, targetName);
+        result = UltraInjector::injectTLB(cpu, targetName, pa_bits);
     }
 
     if (result.success) {

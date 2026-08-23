@@ -72,25 +72,41 @@ class UltraInjector
     // Corrupts the arch-to-phys mapping. After corruption, reading
     // architectural register X returns the value of a different
     // physical register. Can cause two arch regs to alias.
+    //
+    // Phase-1.3b (audit B5): x0 is refused unless allow_x0 is set --
+    // RISC-V hardwires x0 to zero and real rename RAM faults cannot
+    // make reads of x0 return nonzero on implementations that bypass
+    // the map for the zero register. NOTE: this fault steals a
+    // physical register without free-list bookkeeping; the stolen reg
+    // may be handed out again by normal rename and the displaced one
+    // is never returned. Documented side effect, not an invariant-
+    // preserving mutation.
     static InjectionResult injectRenameMap(
-        o3::CPU *cpu, int arch_reg_idx, int thread_id = 0);
+        o3::CPU *cpu, int arch_reg_idx, int thread_id = 0,
+        bool allow_x0 = false);
 
     // --- ROB Entry (Target C) ---
-    // Corrupts a random ROB entry: destination register, ready bits,
-    // or the instruction itself. Can cause wrong register writeback
-    // or premature/delayed instruction retirement.
+    // Phase-1.3b (audit B1): flips the source-readiness bitmap
+    // (`readyRegs`) of a random ROB entry, which can let the entry's
+    // instruction issue before its operands resolve -- reading stale
+    // data in a timing-dependent way. It does NOT corrupt the
+    // destination register index. Reported as rob_readybits[...].
     static InjectionResult injectROB(
         o3::CPU *cpu, int thread_id = 0);
 
     // --- LSQ (Target D) ---
-    // Corrupts a load or store queue entry: address or data.
-    // Can cause store-to-load forwarding of wrong data.
+    // Corrupts the oldest pending store's data-source physical
+    // register, resolved through the store instruction's own
+    // rename-time mapping (renamedSrcIdx), so the corrupted physreg
+    // is guaranteed to be the one the store actually reads.
     static InjectionResult injectLSQ(
         o3::CPU *cpu, uint64_t fault_mask, int thread_id = 0);
 
     // --- Branch Predictor (Target E) ---
-    // Corrupts BHT pattern history, BTB target address, or RAS entry.
-    // Causes mispredictions on subsequent branches.
+    // Phase-1.3b (audit B3): pops 1-3 entries off the RAS, making the
+    // next returns mispredict toward stale/empty targets. This is a
+    // structural perturbation, not an address bit-flip. Reported as
+    // branch_pred.ras_pop.
     static InjectionResult injectBranchPredictor(
         BaseCPU *cpu, const std::string &bp_target);
 
@@ -98,6 +114,12 @@ class UltraInjector
     // Corrupts tag bits of a valid cache block. The block remains
     // "valid" but now matches a different address -- causing the
     // wrong data to be served on a future access.
+    //
+    // Phase-1.3b (audit B7): random single-bit flips are bounded by
+    // the usable tag width (derived via extractTag() on the widest
+    // address); explicit masks wider than that are honoured but
+    // warned about (phantom-tag semantics: no real address can ever
+    // match).
     static InjectionResult injectCacheTag(
         BaseCache *cache, uint64_t fault_mask);
 
@@ -106,6 +128,7 @@ class UltraInjector
     // tag-level shadow map, which BaseTags::findBlock consults on
     // the next lookup. Emits parity-style verdict markers
     // (FIM-TAG false_miss / false_hit / latent) for the producer.
+    // Phase-1.3b: same width-aware bit bounding as injectCacheTag.
     static InjectionResult injectCacheTagShadow(
         BaseCache *cache, uint64_t fault_mask);
 
@@ -118,11 +141,18 @@ class UltraInjector
         BaseCache *cache);
 
     // --- TLB Entry (Target H) ---
-    // Corrupts a TLB entry's PPN (physical page number) or
-    // permission bits. PPN corruption causes silent access to
-    // wrong physical memory -- the most dangerous TLB fault.
+    // Corrupts a TLB entry's PPN (physical page number). PPN
+    // corruption causes silent access to wrong physical memory --
+    // the most dangerous TLB fault.
+    //
+    // Phase-1.3b (audit B4): honours tlb_target ("itlb"/"itb"/"inst"
+    // select the ITLB; everything else, including empty, keeps the
+    // legacy DTB default). Selection is uniform-random among entries
+    // with pte.v set. Flip range is [pageShift, pa_bits) so flips
+    // always stay inside mappable physical address space; pa_bits
+    // <= 0 falls back to 48 with a warning in the report.
     static InjectionResult injectTLB(
-        BaseCPU *cpu, const std::string &tlb_target);
+        BaseCPU *cpu, const std::string &tlb_target, int pa_bits);
 
     // --- Write JSON report ---
     static void writeReport(const std::string &output_file,
