@@ -501,23 +501,27 @@ bool NVMainMemory::MemoryPort::recvTimingReq(PacketPtr pkt) {
  * Unsure how to verify. How to proceed?
  */
 
-/* Quick and dirty bug fix. As long as IS_X86_ISA is not defined, the 
- * ARM fixup will be taken. ARM main memory adresses start at 0x8000 0000.
- * ARM memory map details:  
- * https://developer.arm.com/documentation/den0001/latest
+/* FIM phase-14a: implements the TODO above instead of guessing per-ISA
+ * constants. Each instance already knows the address range gem5 assigned
+ * it, so the offset that makes NVMain see device-relative addresses is
+ * simply that range's base.
+ *
+ * This subsumes both hardcoded cases: on ARM, where main memory starts at
+ * 0x8000_0000, start() returns exactly the old constant. On x86 and
+ * RISC-V it returns the right value rather than one borrowed from another
+ * memory map.
+ *
+ * The old code was wrong for RISC-V. gem5 places SE-mode physical
+ * addresses near zero and Ruby.py builds its ranges from 0x0, so
+ * `paddr - 0x8000_0000` underflowed: a request for 0x440 reached NVMain
+ * as 0xffffffff80000440 (verified against nvmain.nvt, 2026-07-31). The
+ * decode still produced a bank, which is why this went unnoticed.
+ *
+ * It was also wrong for any configuration with more than one instance:
+ * the master/non-master split applied a different constant to each,
+ * whereas interleaved ranges need each instance offset by its own base.
  */
-#ifdef IS_X86_ISA
-    
-    if (masterInstance != &memory) {
-        addressFixUp = 0x40000000;
-    }
-#else 
-    /*
-     *  ARM regions are 2GB - 4GB followed by 34 GB - 64 GB. Work for up to
-     *  34 GB of memory. Further regions from 512 GB - 992 GB.
-     */
-    addressFixUp = (masterInstance == &memory) ? 0x80000000 : 0x800000000;
-#endif
+    addressFixUp = memory.getAddrRange().start();
 
     request->access = UNKNOWN_ACCESS;
     request->address.SetPhysicalAddress(pkt->req->getPaddr() - addressFixUp);
