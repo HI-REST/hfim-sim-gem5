@@ -208,8 +208,10 @@ void NVMainMemory::init() {
 
         masterInstance->allInstances.push_back(this);
     } else {
+        // Phase-14a G3: allInstances is the authoritative multi-instance
+        // registry (the retry path iterates it). The old single
+        // otherInstance pointer was write-only and lossy; removed.
         masterInstance->allInstances.push_back(this);
-        masterInstance->otherInstance = this;
     }
 }
 

@@ -193,7 +193,11 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
 
     MemoryPort port;
     static NVMainMemory *masterInstance;
-    NVMainMemory *otherInstance;
+    // Phase-14a G3: the old `otherInstance` single pointer was write-only
+    // (set once per non-master instance, never read) and lossy with >=3
+    // instances -- each newcomer overwrote the last. allInstances below is
+    // the authoritative registry; the retry path at nvmain_mem.cc iterates
+    // it. otherInstance is removed.
     std::vector<NVMainMemory *> allInstances;
     bool retryRead, retryWrite, retryResp;
     std::deque<gem5::PacketPtr> responseQueue;
