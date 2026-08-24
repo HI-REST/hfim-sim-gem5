@@ -106,6 +106,10 @@ NVMainMemory::NVMainMemory(const Params *p)
             (uint64_t)p->tag_store_lines);
         lines -= lines % ways;              // whole ways only
         tagStoreCapacity = lines;
+        // Wear buckets: endurance proxy for NVM tag cells. Fixed logical
+        // split of the line space, independent of LRU capacity.
+        tagStoreSets = 64;
+        tagWearPerSet.assign(tagStoreSets, 0);
     }
 
     m_nvmainConfigPath = p->config;
@@ -321,6 +325,8 @@ NVMainMemory::RecordTagAccess(gem5::PacketPtr pkt)
     tagStoreLru.push_back(line);
     tagInstalls++;
     if (isWrite) tagInstallM++; else tagInstallS++;
+    // Endurance proxy: every install programs tag cells once.
+    tagWearPerSet[line % tagStoreSets]++;
 }
 
 bool
