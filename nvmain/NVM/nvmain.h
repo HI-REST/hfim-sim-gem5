@@ -80,6 +80,11 @@ class NVMain : public NVMObject
 
     void EnqueuePendingMemoryRequests( NVMainRequest *request );
 
+    // FIM phase-14c INC-1: read-only access for the gem5 glue layer so
+    // NVM-resident structures (tag store) can translate addresses the
+    // same way the media hierarchy does. Does not expose mutators.
+    AddressTranslator *GetTranslator( ) { return translator; }
+
   private:
     Config *config;
     Config **channelConfig;

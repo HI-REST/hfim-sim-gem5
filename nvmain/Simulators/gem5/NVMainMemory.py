@@ -47,6 +47,19 @@ class NVMainMemory(AbstractMemory):
     configvalues = Param.String("", "")
     NVMainWarmUp = Param.Bool(False, "Enable to warm up the internal cache in NVMain")
 
+    # FIM phase-14c INC-1: NVM-resident tag store. Mirrors every timing/
+    # atomic request into an NVM::CacheBank so tag occupancy, evictions
+    # and (later, INC-2/3) coherence state live in NVM media and are
+    # fault-injectable. Default ON; counters are pure observation.
+    tag_store_enabled = Param.Bool(True,
+        "Mirror directory traffic into the NVM-resident tag store")
+    tag_store_lines = Param.Int(65536,
+        "Tag entries in the NVM tag store (sets x ways)")
+    tag_store_ways = Param.Int(4,
+        "Associativity of the NVM tag store")
+    tag_store_output = Param.String("",
+        "JSON stats path (empty = <StatsFile dir>/tagstore_stats.json)")
+
 
     def __init__(self, *args, **kwargs):
         AbstractMemory.__init__(self, *args, **kwargs)

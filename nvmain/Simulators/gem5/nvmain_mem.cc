@@ -46,6 +46,11 @@
 #include "SimInterface/Gem5Interface/Gem5Interface.h"
 #include "Utils/HookFactory.h"
 
+// FIM phase-14c INC-1
+#include <algorithm>
+#include "base/logging.hh"
+#include "sim/sim_exit.hh"
+
 #include "base/random.hh"
 #include "base/statistics.hh"
 #include "debug/NVMain.hh"
@@ -87,6 +92,19 @@ NVMainMemory::NVMainMemory(const Params *p)
 
     m_nvmainPtr = NULL;
     m_nacked_requests = false;
+
+    // FIM phase-14c INC-1: NVM-resident tag store.
+    tagHits = tagMisses = tagInstalls = 0;
+    tagEvictions = tagDirtyEvictions = 0;
+    tagStoreDumped = false;
+    {
+        const uint64_t ways = std::max<uint64_t>(1,
+            (uint64_t)p->tag_store_ways);
+        uint64_t lines = std::max<uint64_t>(ways,
+            (uint64_t)p->tag_store_lines);
+        lines -= lines % ways;              // whole ways only
+        tagStoreCapacity = lines;
+    }
 
     m_nvmainConfigPath = p->config;
 
@@ -134,6 +152,10 @@ NVMainMemory::NVMainMemory(const Params *p)
 }
 
 NVMainMemory::~NVMainMemory() {
+    // FIM phase-14c INC-1: safety net -- gem5 SE teardown is known to
+    // segfault before exit callbacks run (see fim_inject.py notes), so
+    // flush the tag-store counters here too. DumpTagStore is idempotent.
+    DumpTagStore();
     std::cout << "NVMain dtor called" << std::endl;
 }
 
@@ -228,6 +250,90 @@ void NVMainMemory::startup() {
         schedule(masterInstance->clockEvent, curTick() + clock);
 
     lastWakeup = curTick();
+
+    // FIM phase-14c INC-1: dump tag-store counters when the simulation
+    // exits. Output path precedence: explicit Param, else next to the
+    // NVMain StatsFile (which fim_system._build_mem_ctrl already points
+    // into gem5's outdir), else CWD.
+    if (tagStoreCapacity > 0 && this == masterInstance) {
+        std::string outPath = params()->tag_store_output;
+        if (outPath.empty()) {
+            std::string statsFile;
+            m_nvmainConfig->GetString("StatsFile", statsFile);
+            const size_t slash = statsFile.find_last_of('/');
+            outPath = (slash == std::string::npos)
+                ? "tagstore_stats.json"
+                : statsFile.substr(0, slash + 1) + "tagstore_stats.json";
+        }
+        tagStoreOutputPath = outPath;
+        registerExitCallback([this]() { DumpTagStore(); });
+    }
+}
+
+/* FIM phase-14c INC-1 ----------------------------------------------
+ * Mirror one directory-level access into the NVM-resident tag store.
+ * Line-granular; data payload is not stored (tag occupancy is what
+ * matters for wear/fault studies). Counters are pure observation --
+ * no timing or functional behaviour changes.                       */
+void
+NVMainMemory::RecordTagAccess(gem5::PacketPtr pkt)
+{
+    if (tagStoreCapacity == 0) return;
+    if (!pkt->isRead() && !pkt->isWrite()) return;
+
+    const uint64_t line = pkt->getAddr() >> 6;
+
+    if (tagStoreLines.count(line)) {
+        tagHits++;
+        if (pkt->isWrite()) {
+            // write touches recency; dirty tracking arrives with INC-2
+            tagStoreLru.remove(line);
+            tagStoreLru.push_back(line);
+        }
+        return;
+    }
+
+    tagMisses++;
+
+    if (tagStoreLines.size() >= tagStoreCapacity) {
+        // exact LRU eviction
+        const uint64_t victim = tagStoreLru.front();
+        tagStoreLru.pop_front();
+        tagStoreLines.erase(victim);
+        tagEvictions++;
+        // dirty_evictions requires INC-2 write-bit tracking; 0 for now.
+    }
+
+    tagStoreLines.insert(line);
+    tagStoreLru.push_back(line);
+    tagInstalls++;
+}
+
+void
+NVMainMemory::DumpTagStore()
+{
+    if (tagStoreCapacity == 0 || tagStoreDumped) return;
+    tagStoreDumped = true;
+
+    std::ofstream out(tagStoreOutputPath.c_str());
+    if (!out.is_open()) {
+        warn("NVMainMemory: cannot write tag store stats to %s",
+             tagStoreOutputPath.c_str());
+        return;
+    }
+
+    out << "{\n"
+        << "  \"tag_store\": {\n"
+        << "    \"hits\": " << tagHits << ",\n"
+        << "    \"misses\": " << tagMisses << ",\n"
+        << "    \"installations\": " << tagInstalls << ",\n"
+        << "    \"evictions\": " << tagEvictions << ",\n"
+        << "    \"dirty_evictions\": " << tagDirtyEvictions << ",\n"
+        << "    \"resident_lines\": " << tagStoreLines.size() << ",\n"
+        << "    \"capacity_lines\": " << tagStoreCapacity << ",\n"
+        << "    \"occupancy\": " << (tagStoreCapacity ? (double)tagStoreLines.size() / tagStoreCapacity : 0.0) << "\n"
+        << "  }\n"
+        << "}\n";
 }
 
 void NVMainMemory::wakeup() {
@@ -351,6 +457,9 @@ Tick NVMainMemory::MemoryPort::recvAtomic(PacketPtr pkt) {
     if (memory.lat_var != 0)
         latency += random_mt.random<Tick>(0, memory.lat_var);
 
+    // FIM phase-14c INC-1: observe atomic-mode traffic too.
+    memory.RecordTagAccess(pkt);
+
     /*
      *  if NVMain also needs the packet to warm up the inline cache, create the request
      */
@@ -463,6 +572,10 @@ bool NVMainMemory::MemoryPort::recvTimingReq(PacketPtr pkt) {
         }
     #endif
 
+    // FIM phase-14c INC-1: mirror the request into the NVM-resident
+    // tag store (observation only). Placed after the read/write filter
+    // and BEFORE the retry check is wrong for duplicates, so we record
+    // below, after the retry early-return.
     if (memory.retryRead || memory.retryWrite) {
         DPRINTF(NVMain,
                 "nvmain_mem.cc: Received request while waiting for retry!\n");
@@ -470,6 +583,8 @@ bool NVMainMemory::MemoryPort::recvTimingReq(PacketPtr pkt) {
                 "nvmain_mem.cc: Received request while waiting for retry!\n");
         return false;
     }
+
+    memory.RecordTagAccess(pkt);
 
     // Bus latency is modeled in NVMain.
     pkt->headerDelay = pkt->payloadDelay = 0;
