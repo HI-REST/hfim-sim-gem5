@@ -292,7 +292,14 @@ NVMainMemory::RecordTagAccess(gem5::PacketPtr pkt)
     const bool isWrite = pkt->isWrite();
 
     const bool doomed = (inc3Armed && inc3DropPkt == nullptr && isWrite);
-    if (doomed) inc3DropPkt = pkt;
+    if (doomed) {
+        inc3DropPkt = pkt;
+        // Single-shot: one corrupted metadata entry loses ONE dirty
+        // writeback. Staying armed after capture drops EVERY later
+        // writeback (verified live: 34 drops per injection), which
+        // models a wedged controller, not a metadata bit fault.
+        inc3Armed = false;
+    }
 
     auto it = tagStoreLines.find(line);
     if (it != tagStoreLines.end()) {
@@ -373,8 +380,6 @@ NVMainMemory::NvmTagFaultInject(uint64_t &origEnc, uint64_t &newEnc)
     it->second = newState;
     tagFaultsInjected++;
     tagFaultedLines.insert(line);
-    fprintf(stderr, "[INC3-inject] this=%p line=%llx faulted=%zu\n",
-            (void*)this, (unsigned long long)line, tagFaultedLines.size());
 
     origEnc = (line << 2) | origState;
     newEnc  = (line << 2) | newState;
@@ -852,6 +857,14 @@ bool NVMainMemory::MemoryPort::recvTimingReq(PacketPtr pkt) {
         memory.masterInstance->m_request_map.insert(std::pair<NVMainRequest *, NVMainMemoryRequest *>(request, memRequest));
         memory.m_requests_outstanding++;
 
+        // FIM phase-14c: record exactly once per ACCEPTED issue (post-
+        // IsIssuable, so queue-full retries no longer double-count), but
+        // BEFORE the synchronous write early-response below: the INC-3
+        // drop latch captures its victim packet inside RecordTagAccess,
+        // and RequestComplete performs the matching check. Capture must
+        // precede check or the drop can never fire on the write path.
+        memory.RecordTagAccess(pkt);
+
         /*
          *  It seems gem5 will block until the packet gets a response, so create
          * a copy of the request, so the memory controller has it, then delete
@@ -873,13 +886,6 @@ bool NVMainMemory::MemoryPort::recvTimingReq(PacketPtr pkt) {
 
             memory.RequestComplete(requestCopy->request);
         }
-
-        // FIM phase-14c: record exactly once per ACCEPTED issue.
-        // The previous placement (before IsIssuable) double-counted
-        // queue-full retries: rejected packet resent later hit Present()
-        // and inflated tagHits / deflated installs under pressure.
-        memory.RecordTagAccess(pkt);
-
 
         /* Call post-issue hooks. */
         if (request != NULL) {
@@ -972,9 +978,6 @@ bool NVMainMemory::RequestComplete(NVM::NVMainRequest *req) {
 
         if (memRequest->packet) {
             respond = memRequest->packet->needsResponse();
-            if (isWrite && memRequest->packet->isWrite())
-                fprintf(stderr, "[WB] wline=%llx\n",
-                    (unsigned long long)(memRequest->packet->getAddr() >> 6));
             // FIM phase-14c INC-3: functional writeback gate. A faulted
             // shadow state (M flipped to S) makes this dirty writeback
             // "redundantly eliminated" -- the backing store keeps the
@@ -994,6 +997,10 @@ bool NVMainMemory::RequestComplete(NVM::NVMainRequest *req) {
             if (inc3_drop) {
                 const Addr da = memRequest->packet->getAddr();
                 const unsigned dsz = memRequest->packet->getSize();
+                panic_if(dsz > 64,
+                         "INC-3 drop: packet size %u exceeds snapshot "
+                         "buffer", dsz);
+                ownerInstance->tagLostWritebacks++;
                 uint8_t stale[64];
                 auto snap_req = std::make_shared<Request>(
                     da, dsz, 0, Request::funcRequestorId);

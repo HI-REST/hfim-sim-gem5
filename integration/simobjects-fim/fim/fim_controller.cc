@@ -904,7 +904,10 @@ FIMController::injectNvmTags()
                    "(fim_inject_ruby.py wires it from system.mem_ctrls)");
 
     uint64_t origEnc = 0, newEnc = 0;
-    if (!nvm->NvmTagFaultInject(origEnc, newEnc)) {
+    if (!nvm->NvmTagFaultInjectDeterministic(
+                committedInsts ? committedInsts : 1,
+                faultMask ? faultMask : 1,
+                origEnc, newEnc)) {
         warn("FIMController: nvm_tags injection found no resident "
              "lines (empty tag store)");
         return;
