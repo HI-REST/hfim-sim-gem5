@@ -1,0 +1,6 @@
+# FIM phase-14: Ruby coherence build for NVMain-under-directory studies.
+# Mirrors the server's ~/nv-gem5/build/RISCV_MESI_Two_Level
+# (see plans/phases/phase-6-ruby-coherence/HANDOFF.md and the
+# board_xuantie_c906_gem5tree_ruby_dir0_owns_nvmain SVGs).
+USE_RISCV_ISA = True
+PROTOCOL = 'MESI_Two_Level'
