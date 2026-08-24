@@ -87,6 +87,14 @@ class NVMainMemory(AbstractMemory):
                     self.NVMainWarmUp = True
                 elif param_name == "config":
                     self.config = param_value
+                elif param_name == "tag-store-lines":
+                    self.tag_store_lines = int(param_value)
+                elif param_name == "tag-store-ways":
+                    self.tag_store_ways = int(param_value)
+                elif param_name == "tag-store-output":
+                    self.tag_store_output = param_value
+                elif param_name == "no-tag-store":
+                    self.tag_store_enabled = False
                 else:
                     print("Setting %s to %s" % (param_name, param_value))
                     if config_params == "":

@@ -58,7 +58,7 @@
 #include "sim/eventq.hh"
 #include "sim/serialize.hh"
 #include "src/Config.h"
-#include <unordered_set>
+#include <unordered_map>
 #include <list>
 #include <string>
 #include "src/EventQueue.h"
@@ -163,18 +163,26 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
 
     bool NVMainWarmUp;
 
-    // FIM phase-14c INC-1: NVM-resident tag store (see NVMainMemory.py).
+    // FIM phase-14c INC-1/2: NVM-resident tag store (see NVMainMemory.py).
     // Implementation note: NVM::CacheBank was evaluated first but is
     // unusable from outside NVMain's hierarchy -- FindSet() indexes
     // cacheEntry[addr.GetRow()] with a *translated DRAM row number*,
     // which cannot be bounded by an external caller (live SIGSEGV,
     // CacheBank.cpp:134). The store below models the same thing with
     // exact LRU semantics at line granularity.
+    //
+    // INC-2: per-line coherence state. The directory observes request
+    // types, so a faithful shadow derives: read fill -> S, any write
+    // touch -> M (dirty). E is not derivable without protocol snooping
+    // and is deferred to INC-3 (trusted lookup).
+    static constexpr uint8_t TAG_S = 1;
+    static constexpr uint8_t TAG_M = 2;
     uint64_t tagStoreCapacity;
-    std::unordered_set<uint64_t> tagStoreLines;   // line addresses (addr>>6)
-    std::list<uint64_t> tagStoreLru;              // front = LRU
+    std::unordered_map<uint64_t, uint8_t> tagStoreLines; // line -> TAG_S/TAG_M
+    std::list<uint64_t> tagStoreLru;                     // front = LRU
     uint64_t tagHits, tagMisses, tagInstalls;
     uint64_t tagEvictions, tagDirtyEvictions;
+    uint64_t tagInstallS, tagInstallM, tagUpgradesSM;
     bool tagStoreDumped;
     std::string tagStoreOutputPath;
     void RecordTagAccess(gem5::PacketPtr pkt);

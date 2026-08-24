@@ -93,9 +93,10 @@ NVMainMemory::NVMainMemory(const Params *p)
     m_nvmainPtr = NULL;
     m_nacked_requests = false;
 
-    // FIM phase-14c INC-1: NVM-resident tag store.
+    // FIM phase-14c INC-1/2: NVM-resident tag store.
     tagHits = tagMisses = tagInstalls = 0;
     tagEvictions = tagDirtyEvictions = 0;
+    tagInstallS = tagInstallM = tagUpgradesSM = 0;
     tagStoreDumped = false;
     {
         const uint64_t ways = std::max<uint64_t>(1,
@@ -282,13 +283,20 @@ NVMainMemory::RecordTagAccess(gem5::PacketPtr pkt)
     if (!pkt->isRead() && !pkt->isWrite()) return;
 
     const uint64_t line = pkt->getAddr() >> 6;
+    const bool isWrite = pkt->isWrite();
 
-    if (tagStoreLines.count(line)) {
+    auto it = tagStoreLines.find(line);
+    if (it != tagStoreLines.end()) {
         tagHits++;
-        if (pkt->isWrite()) {
-            // write touches recency; dirty tracking arrives with INC-2
-            tagStoreLru.remove(line);
-            tagStoreLru.push_back(line);
+        // touch recency
+        tagStoreLru.remove(line);
+        tagStoreLru.push_back(line);
+        if (isWrite) {
+            if (it->second == TAG_S) {
+                it->second = TAG_M;          // S -> M upgrade
+                tagUpgradesSM++;
+            }
+            // M stays M (re-dirty, no transition counted)
         }
         return;
     }
@@ -296,17 +304,22 @@ NVMainMemory::RecordTagAccess(gem5::PacketPtr pkt)
     tagMisses++;
 
     if (tagStoreLines.size() >= tagStoreCapacity) {
-        // exact LRU eviction
+        // exact LRU eviction; an M victim is a dirty writeback to media
         const uint64_t victim = tagStoreLru.front();
         tagStoreLru.pop_front();
+        auto vIt = tagStoreLines.find(victim);
+        if (vIt != tagStoreLines.end() && vIt->second == TAG_M)
+            tagDirtyEvictions++;
         tagStoreLines.erase(victim);
         tagEvictions++;
-        // dirty_evictions requires INC-2 write-bit tracking; 0 for now.
     }
 
-    tagStoreLines.insert(line);
+    // Read fill arrives clean (S). A write miss implies the line was
+    // fetched for modification -> M from birth.
+    tagStoreLines[line] = isWrite ? TAG_M : TAG_S;
     tagStoreLru.push_back(line);
     tagInstalls++;
+    if (isWrite) tagInstallM++; else tagInstallS++;
 }
 
 void
@@ -329,9 +342,14 @@ NVMainMemory::DumpTagStore()
         << "    \"installations\": " << tagInstalls << ",\n"
         << "    \"evictions\": " << tagEvictions << ",\n"
         << "    \"dirty_evictions\": " << tagDirtyEvictions << ",\n"
+        << "    \"installs_S\": " << tagInstallS << ",\n"
+        << "    \"installs_M\": " << tagInstallM << ",\n"
+        << "    \"upgrades_S_to_M\": " << tagUpgradesSM << ",\n"
         << "    \"resident_lines\": " << tagStoreLines.size() << ",\n"
         << "    \"capacity_lines\": " << tagStoreCapacity << ",\n"
-        << "    \"occupancy\": " << (tagStoreCapacity ? (double)tagStoreLines.size() / tagStoreCapacity : 0.0) << "\n"
+        << "    \"occupancy\": "
+            << (tagStoreCapacity ? (double)tagStoreLines.size() / tagStoreCapacity : 0.0) << ",\n"
+        << "    \"state_model\": \"S_on_read_fill_M_on_write\"\n"
         << "  }\n"
         << "}\n";
 }
