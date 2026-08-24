@@ -52,6 +52,15 @@ def _resolve_gem5_configs():
     ):
         if os.path.isdir(os.path.join(candidate, "common")):
             return candidate
+    # phase-14c: derive from this file's location. The FIM repo carries
+    # its own vendored tree, and docker_hostbin mode bind-mounts it at
+    # the identical path inside the runtime container - so
+    # <repo>/vendor/nv-gem5/configs resolves in both worlds.
+    here = os.path.dirname(os.path.abspath(__file__))
+    repo = os.path.abspath(os.path.join(here, "..", ".."))
+    vendored = os.path.join(repo, "vendor", "nv-gem5", "configs")
+    if os.path.isdir(os.path.join(vendored, "common")):
+        return vendored
     raise RuntimeError(
         "fim_inject_ruby: cannot locate gem5 configs/ directory. "
         "Set FIM_GEM5_CONFIGS=/path/to/nv-gem5/configs."
@@ -273,11 +282,14 @@ def main():
     # Phase-14c: nvm_tags needs the NVMainMemory handle (the directory's
     # backing store created by Ruby.create_system).
     if args.fault_type == "nvm_tags":
-        mem_ctrls = getattr(system, "mem_ctrls", None)
-        if not mem_ctrls:
+        mem_ctrls = getattr(system, "mem_ctrls", None) or []
+        nvmain_handle = next(
+            (c for c in mem_ctrls if isinstance(c, NVMainMemory)), None)
+        if nvmain_handle is None:
             raise RuntimeError(
-                "nvm_tags requires system.mem_ctrls (Ruby-created)")
-        system.fim_controller.memory = mem_ctrls[0]
+                "nvm_tags requires an NVMainMemory instance in "
+                f"system.mem_ctrls (got {[type(c).__name__ for c in mem_ctrls]})")
+        system.fim_controller.memory = nvmain_handle
 
     root = Root(full_system=False, system=system)  # noqa: F405
     m5.instantiate()

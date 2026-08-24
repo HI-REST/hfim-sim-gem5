@@ -382,7 +382,13 @@ NVMainMemory::DumpTagStore()
         << "    \"occupancy\": "
             << (tagStoreCapacity ? (double)tagStoreLines.size() / tagStoreCapacity : 0.0) << ",\n"
         << "    \"state_model\": \"S_on_read_fill_M_on_write\",\n"
-        << "    \"tag_faults_injected\": " << tagFaultsInjected << "\n"
+        << "    \"tag_faults_injected\": " << tagFaultsInjected << ",\n"
+        << "    \"wear_per_set\": [";
+    for (size_t w = 0; w < tagWearPerSet.size(); ++w) {
+        out << tagWearPerSet[w];
+        if (w + 1 < tagWearPerSet.size()) out << ", ";
+    }
+    out << "]\n"
         << "  }\n"
         << "}\n";
 }

@@ -183,6 +183,8 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
     uint64_t tagHits, tagMisses, tagInstalls;
     uint64_t tagEvictions, tagDirtyEvictions;
     uint64_t tagInstallS, tagInstallM, tagUpgradesSM;
+    std::vector<uint64_t> tagWearPerSet;   // installs per set bucket
+    uint64_t tagStoreSets;                 // wear-bucket count (default 64)
     bool tagStoreDumped;
     std::string tagStoreOutputPath;
     void RecordTagAccess(gem5::PacketPtr pkt);
