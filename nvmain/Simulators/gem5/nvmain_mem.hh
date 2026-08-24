@@ -58,9 +58,10 @@
 #include "sim/eventq.hh"
 #include "sim/serialize.hh"
 #include "src/Config.h"
-#include <unordered_map>
 #include <list>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include "src/EventQueue.h"
 #include "src/NVMObject.h"
 #include "src/SimInterface.h"
@@ -180,6 +181,26 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
     uint64_t tagStoreCapacity;
     std::unordered_map<uint64_t, uint8_t> tagStoreLines; // line -> TAG_S/TAG_M
     std::list<uint64_t> tagStoreLru;                     // front = LRU
+    // Phase-14c INC-3: monotonically increasing sequence stamped on every
+    // shadow access. Structural insight (post-review): shadow-M is set BY
+    // an arriving writeback, so every shadow-M line's writeback is in the
+    // past -- no M-picker can find a pending one. The causally sound
+    // target is the NEWEST S line: its install was the read-fill of a
+    // line the program is still writing, so its first dirty writeback is
+    // still ahead. tagLastSeq feeds that picker.
+    std::unordered_map<uint64_t, uint64_t> tagLastSeq;
+    uint64_t tagSeqCounter = 0;
+    // Phase-14c INC-3 drop mode: when armed, the NEXT arriving dirty
+    // writeback is functionally suppressed (lost dirty data -> real SDC
+    // downstream). Line-agnostic by design: under tiny-cache thrash the
+    // victims span the whole run, so "which line" is unknowable at the
+    // injection instant -- but "will another dirty writeback occur" is
+    // guaranteed under pressure. The dropped line is recorded at drop
+    // time (inc3DroppedLine / inc3DroppedValid) for reports.
+    bool inc3Armed = false;
+    gem5::PacketPtr inc3DropPkt = nullptr;
+    uint64_t inc3DroppedLine = 0;
+    bool inc3DroppedValid = false;
     uint64_t tagHits, tagMisses, tagInstalls;
     uint64_t tagEvictions, tagDirtyEvictions;
     uint64_t tagInstallS, tagInstallM, tagUpgradesSM;
@@ -188,7 +209,8 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
     bool tagStoreDumped;
     std::string tagStoreOutputPath;
     void RecordTagAccess(gem5::PacketPtr pkt);
-    void DumpTagStore();
+    void DumpTagStore(bool mark_final = true);
+    void WriteTagStats(const std::string &path);
 
     // FIM phase-14c: nvm_tags fault target (public API; the rest of
     // the tag store stays private).
@@ -199,9 +221,25 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
   public:
     bool NvmTagResidentCount(uint64_t &count);
     bool NvmTagFaultInject(uint64_t &origEnc, uint64_t &newEnc);
+    // Deterministic variant: line chosen by hashing (seed, mask) over a
+    // SORTED resident-line snapshot -- unordered_map iteration order is
+    // implementation-defined and would break replay reproducibility.
+    bool NvmTagFaultInjectDeterministic(uint64_t seed, uint64_t mask,
+                                        uint64_t &origEnc, uint64_t &newEnc);
+    // INC-3 (functional gate): true when this WRITE must NOT reach the
+    // backing store because the (possibly faulted) shadow state says the
+    // line is clean -- a real lost dirty writeback. Reads always pass.
+    bool NvmTagShouldDropWrite(gem5::PacketPtr pkt);
 
   private:
     uint64_t tagFaultsInjected;
+    uint64_t tagLostWritebacks;
+    // Lines corrupted by an nvm_tags injection. ONLY these are eligible
+    // for INC-3 writeback drops: benign S-state lines whose first dir-
+    // visible event is a writeback (Ruby upgraded them internally) must
+    // pass through untouched, otherwise every dirty eviction in the
+    // machine gets dropped and the run corrupts itself (seen live).
+    std::unordered_set<uint64_t> tagFaultedLines;
 
     NVMainStatPrinter statPrinter;
     NVMainStatReseter statReseter;

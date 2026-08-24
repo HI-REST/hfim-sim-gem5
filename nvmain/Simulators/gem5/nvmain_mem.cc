@@ -98,6 +98,7 @@ NVMainMemory::NVMainMemory(const Params *p)
     tagEvictions = tagDirtyEvictions = 0;
     tagInstallS = tagInstallM = tagUpgradesSM = 0;
     tagFaultsInjected = 0;
+    tagLostWritebacks = 0;
     tagStoreDumped = false;
     {
         const uint64_t ways = std::max<uint64_t>(1,
@@ -290,21 +291,23 @@ NVMainMemory::RecordTagAccess(gem5::PacketPtr pkt)
     const uint64_t line = pkt->getAddr() >> 6;
     const bool isWrite = pkt->isWrite();
 
+    const bool doomed = (inc3Armed && inc3DropPkt == nullptr && isWrite);
+    if (doomed) inc3DropPkt = pkt;
+
     auto it = tagStoreLines.find(line);
     if (it != tagStoreLines.end()) {
         tagHits++;
         // touch recency
         tagStoreLru.remove(line);
         tagStoreLru.push_back(line);
-        if (isWrite) {
-            if (it->second == TAG_S) {
-                it->second = TAG_M;          // S -> M upgrade
-                tagUpgradesSM++;
-            }
-            // M stays M (re-dirty, no transition counted)
+        tagLastSeq[line] = ++tagSeqCounter;
+        if (isWrite && !doomed && it->second == TAG_S) {
+            it->second = TAG_M;          // S -> M upgrade
+            tagUpgradesSM++;
         }
         return;
     }
+    if (doomed) inc3DroppedLine = line;
 
     tagMisses++;
 
@@ -316,6 +319,7 @@ NVMainMemory::RecordTagAccess(gem5::PacketPtr pkt)
         if (vIt != tagStoreLines.end() && vIt->second == TAG_M)
             tagDirtyEvictions++;
         tagStoreLines.erase(victim);
+        tagLastSeq.erase(victim);
         tagEvictions++;
     }
 
@@ -323,10 +327,24 @@ NVMainMemory::RecordTagAccess(gem5::PacketPtr pkt)
     // fetched for modification -> M from birth.
     tagStoreLines[line] = isWrite ? TAG_M : TAG_S;
     tagStoreLru.push_back(line);
+    tagLastSeq[line] = ++tagSeqCounter;
     tagInstalls++;
     if (isWrite) tagInstallM++; else tagInstallS++;
     // Endurance proxy: every install programs tag cells once.
-    tagWearPerSet[line % tagStoreSets]++;
+    const uint64_t setBucket = line % tagStoreSets;
+    tagWearPerSet[setBucket]++;
+    // Survive killed/timeout runs: periodic flush (idempotent file).
+    if (((tagHits + tagMisses) & 0xFFFF) == 0 && !tagStoreOutputPath.empty())
+        WriteTagStats(tagStoreOutputPath);
+}
+
+bool
+NVMainMemory::NvmTagShouldDropWrite(gem5::PacketPtr pkt)
+{
+    // Legacy per-line predicate retained for ABI compat; the active
+    // INC-3 path uses inc3DropPkt matching in RequestComplete.
+    (void)pkt;
+    return false;
 }
 
 bool
@@ -354,22 +372,84 @@ NVMainMemory::NvmTagFaultInject(uint64_t &origEnc, uint64_t &newEnc)
     const uint8_t newState = (origState == TAG_M) ? TAG_S : TAG_M;
     it->second = newState;
     tagFaultsInjected++;
+    tagFaultedLines.insert(line);
+    fprintf(stderr, "[INC3-inject] this=%p line=%llx faulted=%zu\n",
+            (void*)this, (unsigned long long)line, tagFaultedLines.size());
 
     origEnc = (line << 2) | origState;
     newEnc  = (line << 2) | newState;
     return true;
 }
+bool
+NVMainMemory::NvmTagFaultInjectDeterministic(uint64_t seed, uint64_t mask,
+                                             uint64_t &origEnc,
+                                             uint64_t &newEnc)
+{
+    if (tagStoreLines.empty()) return false;
+
+    std::vector<uint64_t> lines;
+    lines.reserve(tagStoreLines.size());
+    for (auto &kv : tagStoreLines) lines.push_back(kv.first);
+    std::sort(lines.begin(), lines.end());
+
+    uint64_t h = seed * 0x9E3779B97F4A7C15ULL ^ mask * 0xC2B2AE3D27D4EB4FULL
+                 ^ lines.size() * 0x165667B19E3779F9ULL;
+    h ^= h >> 30; h *= 0xBF58476D1CE4E5B9ULL;
+    h ^= h >> 27; h *= 0x94D049BB133111EBULL;
+    h ^= h >> 31;
+
+    // Polarity (doc inverted per structural insight):
+    //   mask LSB == 0 -> ARM-DROP on the NEWEST S-resident line. Its
+    //     install was the read-fill of a still-being-written line, so its
+    //     first dirty writeback is in the future; the RequestComplete
+    //     gate suppresses it and the workload consumes stale data (real
+    //     architectural SDC, not statistics).
+    //   mask LSB == 1 -> legacy statistical mode: toggle a random
+    //     resident line's state (observation only).
+    const bool armDrop = ((mask & 1) == 0);
+
+    if (armDrop) {
+        // Arm "drop next dirty writeback". No line prediction needed:
+        // under tiny-cache pressure another victim is imminent, and its
+        // identity becomes known at capture time (RecordTagAccess).
+        inc3Armed = true;
+        inc3DropPkt = nullptr;
+        inc3DroppedValid = false;
+        origEnc = TAG_S;               // arming event encoding
+        newEnc  = TAG_M;
+        tagFaultsInjected++;
+        return true;
+    }
+
+    // statistical mode
+    const uint64_t line = lines[h % lines.size()];
+    auto it = tagStoreLines.find(line);
+    const uint8_t origState = it->second;
+    const uint8_t newState = (origState == TAG_M) ? TAG_S : TAG_M;
+    it->second = newState;
+    tagFaultsInjected++;
+    origEnc = (line << 2) | origState;
+    newEnc  = (line << 2) | newState;
+    return true;
+}
+
 
 void
-NVMainMemory::DumpTagStore()
+NVMainMemory::DumpTagStore(bool mark_final)
 {
-    if (tagStoreCapacity == 0 || tagStoreDumped) return;
-    tagStoreDumped = true;
+    if (tagStoreCapacity == 0 || (mark_final && tagStoreDumped)) return;
+    if (mark_final) tagStoreDumped = true;
 
-    std::ofstream out(tagStoreOutputPath.c_str());
+    WriteTagStats(tagStoreOutputPath);
+}
+
+void
+NVMainMemory::WriteTagStats(const std::string &path)
+{
+    std::ofstream out(path.c_str());
     if (!out.is_open()) {
         warn("NVMainMemory: cannot write tag store stats to %s",
-             tagStoreOutputPath.c_str());
+             path.c_str());
         return;
     }
 
@@ -389,6 +469,7 @@ NVMainMemory::DumpTagStore()
             << (tagStoreCapacity ? (double)tagStoreLines.size() / tagStoreCapacity : 0.0) << ",\n"
         << "    \"state_model\": \"S_on_read_fill_M_on_write\",\n"
         << "    \"tag_faults_injected\": " << tagFaultsInjected << ",\n"
+        << "    \"tag_lost_writebacks\": " << tagLostWritebacks << ",\n"
         << "    \"wear_per_set\": [";
     for (size_t w = 0; w < tagWearPerSet.size(); ++w) {
         out << tagWearPerSet[w];
@@ -635,10 +716,6 @@ bool NVMainMemory::MemoryPort::recvTimingReq(PacketPtr pkt) {
         }
     #endif
 
-    // FIM phase-14c INC-1: mirror the request into the NVM-resident
-    // tag store (observation only). Placed after the read/write filter
-    // and BEFORE the retry check is wrong for duplicates, so we record
-    // below, after the retry early-return.
     if (memory.retryRead || memory.retryWrite) {
         DPRINTF(NVMain,
                 "nvmain_mem.cc: Received request while waiting for retry!\n");
@@ -646,8 +723,6 @@ bool NVMainMemory::MemoryPort::recvTimingReq(PacketPtr pkt) {
                 "nvmain_mem.cc: Received request while waiting for retry!\n");
         return false;
     }
-
-    memory.RecordTagAccess(pkt);
 
     // Bus latency is modeled in NVMain.
     pkt->headerDelay = pkt->payloadDelay = 0;
@@ -799,6 +874,13 @@ bool NVMainMemory::MemoryPort::recvTimingReq(PacketPtr pkt) {
             memory.RequestComplete(requestCopy->request);
         }
 
+        // FIM phase-14c: record exactly once per ACCEPTED issue.
+        // The previous placement (before IsIssuable) double-counted
+        // queue-full retries: rejected packet resent later hit Present()
+        // and inflated tagHits / deflated installs under pressure.
+        memory.RecordTagAccess(pkt);
+
+
         /* Call post-issue hooks. */
         if (request != NULL) {
             for (it = postHooks.begin(); it != postHooks.end(); it++) {
@@ -890,7 +972,47 @@ bool NVMainMemory::RequestComplete(NVM::NVMainRequest *req) {
 
         if (memRequest->packet) {
             respond = memRequest->packet->needsResponse();
-            ownerInstance->access(memRequest->packet);
+            if (isWrite && memRequest->packet->isWrite())
+                fprintf(stderr, "[WB] wline=%llx\n",
+                    (unsigned long long)(memRequest->packet->getAddr() >> 6));
+            // FIM phase-14c INC-3: functional writeback gate. A faulted
+            // shadow state (M flipped to S) makes this dirty writeback
+            // "redundantly eliminated" -- the backing store keeps the
+            // OLD bytes, so every later read of that line returns stale
+            // data. Genuine architectural corruption, not statistics.
+            //
+            // Implementation subtlety: AbstractMemory::access() also
+            // MUTATES the packet (converts WriteReq -> response), so we
+            // cannot simply skip it -- that asserts in sendResp. The
+            // correct drop is: snapshot the old bytes, run the normal
+            // lifecycle, then functionally restore the old bytes.
+            const bool inc3_drop =
+                (ownerInstance->inc3DropPkt == memRequest->packet)
+                && ownerInstance->inc3DropPkt != nullptr;
+            if (inc3_drop) ownerInstance->inc3DropPkt = nullptr;
+
+            if (inc3_drop) {
+                const Addr da = memRequest->packet->getAddr();
+                const unsigned dsz = memRequest->packet->getSize();
+                uint8_t stale[64];
+                auto snap_req = std::make_shared<Request>(
+                    da, dsz, 0, Request::funcRequestorId);
+                Packet snap(snap_req, MemCmd::ReadReq);
+                snap.dataStatic(stale);
+                ownerInstance->functionalAccess(&snap);
+                DPRINTF(NVMain,
+                    "nvmain_mem.cc: INC-3 dropping writeback to %#x "
+                    "(faulted tag says clean)\n", da);
+                ownerInstance->access(memRequest->packet);
+                auto rst_req = std::make_shared<Request>(
+                    da, dsz, 0, Request::funcRequestorId);
+                Packet rst(rst_req, MemCmd::WriteReq);
+                rst.dataStatic(stale);
+                ownerInstance->functionalAccess(&rst);
+                ownerInstance->inc3DroppedValid = true;
+            } else {
+                ownerInstance->access(memRequest->packet);
+            }
         }
 
         for (auto retryIter = masterInstance->allInstances.begin();
