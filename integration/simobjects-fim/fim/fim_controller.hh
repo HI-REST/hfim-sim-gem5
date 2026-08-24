@@ -123,6 +123,8 @@ class FIMController : public ProbeListenerObject
     void injectCacheFault();
     void injectMemoryFault();
     void injectUltraFault();  // Tier 3: micro-architectural targets
+    // Phase-14c: fault the NVM-resident tag store (INC-1/2 shadow).
+    void injectNvmTags();
     // Phase-6 (Ruby coherence): MSHR / TBE / directory / message-buffer.
     // Uses RubySystem::getControllers() + AbstractController's existing
     // functionalRead/Write public hooks. SLICC autogen already wires

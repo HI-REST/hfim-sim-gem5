@@ -270,6 +270,15 @@ def main():
         fim_exit_addr=args.fim_exit_addr,
     )
 
+    # Phase-14c: nvm_tags needs the NVMainMemory handle (the directory's
+    # backing store created by Ruby.create_system).
+    if args.fault_type == "nvm_tags":
+        mem_ctrls = getattr(system, "mem_ctrls", None)
+        if not mem_ctrls:
+            raise RuntimeError(
+                "nvm_tags requires system.mem_ctrls (Ruby-created)")
+        system.fim_controller.memory = mem_ctrls[0]
+
     root = Root(full_system=False, system=system)  # noqa: F405
     m5.instantiate()
 

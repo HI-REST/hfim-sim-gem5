@@ -10,8 +10,11 @@
  */
 
 #include "fim/fim_controller.hh"
+#include "Simulators/gem5/nvmain_mem.hh" // phase-14c nvm_tags
 
 #include <fstream>
+#include <iterator>
+#include <set>
 
 #include "base/logging.hh"
 #include "base/random.hh"
@@ -183,6 +186,7 @@ FIMController::init()
         // injectRubyControllerFault. Requires a gem5.opt built with
         // --protocol=MESI_Two_Level (see plans/phases/phase-6-*).
         "ruby_mshr", "ruby_tbe", "ruby_directory", "ruby_message_buffer",
+        "nvm_tags", // phase-14c: NVM-resident tag store fault target
     };
     fatal_if(validTypes.find(faultType) == validTypes.end(),
         "FIMController: invalid fault_type '%s'", faultType.c_str());
@@ -400,6 +404,8 @@ FIMController::injectFault()
         injectMemoryFault();
     } else if (faultType == "dram") {
         injectDramFault();
+    } else if (faultType == "nvm_tags") {
+        injectNvmTags();
     } else if (faultType == "phys_reg" || faultType == "rename_map" ||
                faultType == "cache_tag" || faultType == "cache_tag_parity" ||
                faultType == "coherence" ||
@@ -877,6 +883,53 @@ FIMController::injectMemoryFault()
 
     writeReport("mem[0x" + csprintf("%016lx", target) + "]",
                 original, faulty);
+}
+
+/* ================================================================
+ * Phase-14c: NVM-resident tag store fault target ("nvm_tags")
+ *
+ * Requires the memory handle to be an NVMainMemory with the INC-1/2
+ * tag store enabled (fim_inject_ruby.py wires system.mem_ctrls[0]).
+ * Toggles a random resident line's S<->M state; the effect surfaces
+ * downstream as a dirty_eviction delta vs the unfaulted baseline
+ * (M->S drops a writeback) or a fabricated writeback (S->M).
+ * Report encodes (line << 2) | state for original and faulty.
+ * ================================================================ */
+
+void
+FIMController::injectNvmTags()
+{
+    auto *nvm = dynamic_cast<NVMainMemory *>(mem);
+    fatal_if(!nvm, "nvm_tags injection requires --mem-type=NVMainMemory "
+                   "(fim_inject_ruby.py wires it from system.mem_ctrls)");
+
+    uint64_t origEnc = 0, newEnc = 0;
+    if (!nvm->NvmTagFaultInject(origEnc, newEnc)) {
+        warn("FIMController: nvm_tags injection found no resident "
+             "lines (empty tag store)");
+        return;
+    }
+
+    injected = true;
+    stats.faultsInjected++;
+    stats.instrAtInjection = committedInsts;
+    stats.tickAtInjection = curTick();
+
+    const uint64_t line = origEnc >> 2;
+    const char *stateName = [](uint64_t st) {
+        return st == 2 ? "M" : "S";
+    }(origEnc & 3);
+    const char *newStateName = [](uint64_t st) {
+        return st == 2 ? "M" : "S";
+    }(newEnc & 3);
+
+    std::stringstream desc;
+    desc << "nvm_tags[line=" << csprintf("%012llx", line)
+         << ";" << stateName << "->" << newStateName << "]";
+    writeReport(desc.str(), origEnc, newEnc);
+
+    DPRINTF(FIM, "nvm_tags: line %#llx %s -> %s\n",
+            (unsigned long long)line, stateName, newStateName);
 }
 
 /* ================================================================

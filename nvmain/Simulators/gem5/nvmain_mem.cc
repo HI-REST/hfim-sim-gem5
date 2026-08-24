@@ -97,6 +97,7 @@ NVMainMemory::NVMainMemory(const Params *p)
     tagHits = tagMisses = tagInstalls = 0;
     tagEvictions = tagDirtyEvictions = 0;
     tagInstallS = tagInstallM = tagUpgradesSM = 0;
+    tagFaultsInjected = 0;
     tagStoreDumped = false;
     {
         const uint64_t ways = std::max<uint64_t>(1,
@@ -322,6 +323,37 @@ NVMainMemory::RecordTagAccess(gem5::PacketPtr pkt)
     if (isWrite) tagInstallM++; else tagInstallS++;
 }
 
+bool
+NVMainMemory::NvmTagResidentCount(uint64_t &count)
+{
+    if (tagStoreCapacity == 0) return false;
+    count = tagStoreLines.size();
+    return count > 0;
+}
+
+bool
+NVMainMemory::NvmTagFaultInject(uint64_t &origEnc, uint64_t &newEnc)
+{
+    if (tagStoreLines.empty()) return false;
+
+    auto it = tagStoreLines.begin();
+    std::advance(it, random_mt.random<int>(0, tagStoreLines.size() - 1));
+    const uint64_t line = it->first;
+    const uint8_t origState = it->second;
+
+    // Toggle S<->M. M->S is the interesting direction: the shadow now
+    // treats an originally-dirty line as clean, so its next eviction
+    // skips the writeback -- observable as a dirty_eviction delta vs
+    // the unfaulted baseline.
+    const uint8_t newState = (origState == TAG_M) ? TAG_S : TAG_M;
+    it->second = newState;
+    tagFaultsInjected++;
+
+    origEnc = (line << 2) | origState;
+    newEnc  = (line << 2) | newState;
+    return true;
+}
+
 void
 NVMainMemory::DumpTagStore()
 {
@@ -349,7 +381,8 @@ NVMainMemory::DumpTagStore()
         << "    \"capacity_lines\": " << tagStoreCapacity << ",\n"
         << "    \"occupancy\": "
             << (tagStoreCapacity ? (double)tagStoreLines.size() / tagStoreCapacity : 0.0) << ",\n"
-        << "    \"state_model\": \"S_on_read_fill_M_on_write\"\n"
+        << "    \"state_model\": \"S_on_read_fill_M_on_write\",\n"
+        << "    \"tag_faults_injected\": " << tagFaultsInjected << "\n"
         << "  }\n"
         << "}\n";
 }

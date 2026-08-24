@@ -188,6 +188,19 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
     void RecordTagAccess(gem5::PacketPtr pkt);
     void DumpTagStore();
 
+    // FIM phase-14c: nvm_tags fault target (public API; the rest of
+    // the tag store stays private).
+    // Picks a uniformly random resident line and toggles its S<->M
+    // state (M->S silently drops dirty semantics; S->M fabricates a
+    // dirty line). Returns false when no lines are resident.
+    // Encodings for reports: (line << 2) | state.
+  public:
+    bool NvmTagResidentCount(uint64_t &count);
+    bool NvmTagFaultInject(uint64_t &origEnc, uint64_t &newEnc);
+
+  private:
+    uint64_t tagFaultsInjected;
+
     NVMainStatPrinter statPrinter;
     NVMainStatReseter statReseter;
     gem5::Tick lastWakeup;
