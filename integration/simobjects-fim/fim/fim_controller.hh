@@ -108,6 +108,9 @@ class FIMController : public ProbeListenerObject
     /* ---- Runtime state ---- */
     uint64_t committedInsts;
     bool injected;
+    // Phase-1.3b: guards against the commit-probe retry storm after a
+    // failed ultra injection (see injectUltraFault docblock).
+    bool ultraAttempted;
     bool warmupComplete;
 
     /* ---- Probe listener callbacks ---- */

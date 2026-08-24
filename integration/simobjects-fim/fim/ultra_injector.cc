@@ -688,17 +688,29 @@ UltraInjector::injectTLB(BaseCPU *cpu, const std::string &tlb_target,
         return result;
     }
 
-    // Valid entries have pte.v set. Uniform-random among all of them.
+    // Valid entries are those actually installed in the TLB's lookup
+    // trie. Phase-14a lesson: pte.v alone does NOT work in gem5 SE mode
+    // -- TlbEntry objects inserted by the SE page-table path carry a
+    // zeroed PTE but a live trieHandle, which is the same validity
+    // marker tlb.cc itself uses (flush/evict paths).
     std::vector<size_t> validIdxs;
     for (size_t i = 0; i < tlbEntries.size(); i++) {
-        if (tlbEntries[i].pte.v) {
+        if (tlbEntries[i].trieHandle || tlbEntries[i].pte.v) {
             validIdxs.push_back(i);
         }
     }
 
     if (validIdxs.empty()) {
-        result.details = csprintf("no valid %s entries (pte.v unset)",
-                                  which);
+        // Phase-1.3b live finding: gem5 SE-mode RISC-V never populates
+        // this TLB -- TLB::translate() delegates straight to
+        // Process::pTable->translate() (tlb.cc), so no entry is ever
+        // inserted and there is nothing to corrupt. TLB fault studies
+        // need an FS/virtual-memory workload class.
+        result.details = csprintf(
+            "%s has no installed entries -- SE-mode RISC-V bypasses "
+            "the TLB entirely (Process::pTable::translate); TLB "
+            "injection requires an FS-mode workload",
+            which);
         return result;
     }
 

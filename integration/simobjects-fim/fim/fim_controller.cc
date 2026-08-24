@@ -128,6 +128,7 @@ FIMController::FIMController(const Params &p)
       fimExitIcount(ICOUNT_UNSET),
       committedInsts(0),
       injected(false),
+      ultraAttempted(false),
       warmupComplete(warmupInstructions == 0),
       stats(this)
 {
@@ -966,6 +967,16 @@ void
 FIMController::injectUltraFault()
 {
     UltraInjector::InjectionResult result;
+
+    // Phase-1.3b: one attempt per run. The commit-probe keeps firing
+    // after a failed injection (committedInsts stays >= target and
+    // `injected` is only set on success), so without this guard every
+    // remaining instruction re-scans micro-arch state and re-warns --
+    // an O(n) retry storm observed live with the TLB target.
+    if (ultraAttempted) {
+        return;
+    }
+    ultraAttempted = true;
 
     // Phase-1.3b: derive the physical-address width for targets whose
     // sane flip range depends on it (TLB PPNs). Cache-tag targets
