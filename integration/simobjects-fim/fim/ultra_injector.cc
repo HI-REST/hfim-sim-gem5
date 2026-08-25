@@ -524,14 +524,19 @@ UltraInjector::injectROB(o3::CPU *cpu, int thread_id)
  *
  * Accesses the store queue directly, takes the oldest pending
  * store (CircularQueue::front() == head on this tree), and corrupts
- * the physical register holding its data source.
+ * the physical register holding its DATA source -- i.e. what the
+ * store will actually write to memory.
  *
- * Phase-1.3b (audit B2): the source is resolved through the store
- * instruction's OWN rename-time mapping (renamedSrcIdx) instead of
- * a fresh commitRenameMap lookup. The old lookup returned whatever
- * currently backs the architectural register at injection time --
- * possibly unrelated to this store's data, silently mis-targeting
- * the fault.
+ * Phase-1.3b (audit B2): resolved through the store instruction's
+ * rename-time mapping (renamedSrcIdx) rather than a fresh
+ * commitRenameMap lookup.
+ *
+ * Phase-14c fix: on RISC-V stores, srcRegIdx(0)/renamedSrcIdx(0)
+ * is Rs1, the ADDRESS BASE register (sort_pri=2 in operands.isa),
+ * NOT the data register. The data source is Rs2 (sort_pri=3) at
+ * index 1. The old code corrupted the address base, making stores
+ * write to wrong addresses instead of writing wrong data -- an
+ * addressing fault masquerading as a data fault.
  * ================================================================ */
 
 UltraInjector::InjectionResult
@@ -553,29 +558,37 @@ UltraInjector::injectLSQ(o3::CPU *cpu, uint64_t fault_mask, int thread_id)
     auto inst = sqEntry.instruction();
     if (!inst) { result.details = "SQ front has no instruction"; return result; }
 
-    // Corrupt the data by modifying the source physical register
-    // that this store will read when it executes -- resolved via the
-    // instruction's rename-time mapping.
-    if (inst->numSrcRegs() > 0) {
-        const RegId &srcReg = inst->srcRegIdx(0);
-        PhysRegIdPtr physSrc = inst->renamedSrcIdx(0);
-        if (physSrc) {
-            RegVal original = cpu->regFile.getReg(physSrc);
+    // Phase-14c: corrupt the DATA source register (srcIdx(1) on RISC-V).
+    // All RISC-V stores (SB/SH/SW/SD, FSW/FSD) encode:
+    //   srcRegIdx(0) = Rs1 (address base, sort_pri=2)
+    //   srcRegIdx(1) = Rs2 / FP source (data, sort_pri=3)
+    // Guard numSrcRegs() >= 2 to reject degenerate pseudo-stores.
+    const int data_idx = 1;
+    if (inst->numSrcRegs() > data_idx) {
+        const RegId &dataReg = inst->srcRegIdx(data_idx);
+        PhysRegIdPtr physData = inst->renamedSrcIdx(data_idx);
+        if (physData) {
+            RegVal original = cpu->regFile.getReg(physData);
             RegVal faulty = original ^ fault_mask;
-            cpu->regFile.setReg(physSrc, faulty);
+            cpu->regFile.setReg(physData, faulty);
 
-            result = {true, csprintf("lsq_store[tid=%d,src=%s,phys=%d]",
-                                      thread_id, srcReg.className(), physSrc->index()),
+            result = {true,
+                      csprintf("lsq_store_data[tid=%d,data_reg=%s,phys=%d]",
+                               thread_id, dataReg.className(), physData->index()),
                       original, faulty,
-                      csprintf("Store src phys_reg[%d] corrupted: 0x%016lx -> 0x%016lx",
-                               physSrc->index(), original, faulty)};
-            DPRINTF(FIM, "UltraInjector LSQ: store src phys[%d] 0x%016lx -> 0x%016lx\n",
-                    physSrc->index(), original, faulty);
+                      csprintf("Store DATA phys_reg[%d] (%s) corrupted: "
+                               "0x%016lx -> 0x%016lx",
+                               physData->index(), dataReg.className(),
+                               original, faulty)};
+            DPRINTF(FIM, "UltraInjector LSQ: store DATA phys[%d] (%s) "
+                    "0x%016lx -> 0x%016lx\n",
+                    physData->index(), dataReg.className(),
+                    original, faulty);
             return result;
         }
     }
 
-    result.details = "Could not find store source register to corrupt";
+    result.details = "Could not find store data source register to corrupt";
     return result;
 }
 
