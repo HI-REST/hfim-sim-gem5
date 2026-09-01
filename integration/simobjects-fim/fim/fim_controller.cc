@@ -140,8 +140,18 @@ FIMController::FIMController(const Params &p)
     permanentFaultState.isFloat = false;
     permanentFaultState.regIndex = 0;
 
-    // Generate random single-bit mask if none specified
+    // Generate random single-bit mask if none specified.
+    //
+    // phase-6e: this fallback draws from the GLOBAL random_mt, which every
+    // fresh gem5 process seeds identically - so across a campaign of
+    // one-subprocess-per-injection runs the "random" bit is the SAME bit
+    // every time (0x40 observed), while the Python faultlist reports a
+    // varied bit_position. The launcher is expected to pass the
+    // faultlist's mask; when it does not, say so loudly and stamp the
+    // report so the mismatch is visible in the artifacts.
+    maskSource = "explicit";
     if (faultMask == 0) {
+        maskSource = "rng_fallback";
         if (faultType == "register") {
             int bit = random_mt.random<int>(0, REGISTER_WIDTH_BITS - 1);
             faultMask = uint64_t(1) << bit;
@@ -149,6 +159,11 @@ FIMController::FIMController(const Params &p)
             int bit = random_mt.random<int>(0, BYTE_WIDTH_BITS - 1);
             faultMask = uint64_t(1) << bit;
         }
+        warn("FIMController: fault_mask=0 for fault_type=%s; drew "
+             "0x%016lx from the default-seeded global RNG. Every fresh "
+             "gem5 process draws the SAME bit - pass --fault-mask from the "
+             "faultlist for a real sweep (injection_report.json carries "
+             "mask_source=rng_fallback).", faultType, faultMask);
         DPRINTF(FIM, "Generated random fault mask: 0x%016lx\n", faultMask);
     }
 }
@@ -493,27 +508,64 @@ FIMController::injectRubyControllerFault()
     ruby::AbstractController *chosen = nullptr;
 
     // Pick the controller. ruby_directory restricts to directory
-    // machines; everything else accepts any L1/L2/Dir controller.
+    // machines; the cache-side fault types (ruby_tbe / ruby_mshr /
+    // ruby_message_buffer) must SKIP directory machines: TBE/MSHR
+    // transaction state lives in the L1/L2 controllers, and
+    // getControllers() lists the Directory first, so the old
+    // accept-anything loop silently landed every cache-side injection
+    // on the Directory's stale memory-side copy (reports read
+    // "ruby_tbe (controller Directory-0)" and a 144-injection
+    // reproduction returned original_value 0x0 on all rows).
+    // MachineType enum values differ per protocol; string-compare the
+    // machineID type name to stay protocol-portable.
+    std::vector<ruby::AbstractController *> candidates;
     for (auto *ctrl : ctrls) {
         if (ctrl == nullptr) continue;
+        std::stringstream ss;
+        ss << ctrl->getMachineID();
+        const bool is_dir =
+            ss.str().find("Directory") != std::string::npos;
         if (faultType == "ruby_directory") {
-            // MachineType_Directory enum value differs per protocol;
-            // string-compare the machineID type name to stay
-            // protocol-portable.
-            std::stringstream ss;
-            ss << ctrl->getMachineID();
-            if (ss.str().find("Directory") == std::string::npos) {
-                continue;
-            }
+            if (!is_dir) continue;
+        } else if (is_dir) {
+            continue;
         }
-        chosen = ctrl;
-        break;
+        candidates.push_back(ctrl);
     }
-
-    fatal_if(chosen == nullptr,
+    fatal_if(candidates.empty(),
         "FIMController: no matching controller for fault_type '%s' "
         "in a %zu-controller RubySystem.",
         faultType.c_str(), ctrls.size());
+
+    if (faultType == "ruby_tbe" || faultType == "ruby_mshr") {
+        // phase-6e: the SLICC-autogen functionalRead on a cache-side
+        // controller dereferences getCacheEntry(addr) unconditionally
+        // when no TBE exists, and segfaults when the line is not
+        // resident (11/12 runs of the first corrected ruby_mshr
+        // campaign died this way). getAccessPermission() is the
+        // protocol-portable predicate: every autogen null-checks both
+        // the TBE table and the cache entry before answering, and
+        // returns NotPresent when neither holds the block. Walk the
+        // cache-side candidates and take the first holder.
+        for (auto *ctrl : candidates) {
+            if (ctrl->getAccessPermission(block_addr) !=
+                    ruby::AccessPermission_NotPresent) {
+                chosen = ctrl;
+                break;
+            }
+        }
+        if (chosen == nullptr) {
+            warn("FIMController: %s at addr=0x%lx: no cache-side "
+                 "controller holds block 0x%lx (no TBE, not resident) "
+                 "at instruction %lu. No state to flip; injection NOT "
+                 "performed, report not written.",
+                 faultType.c_str(), addr, block_addr, committedInsts);
+            delete read_pkt;
+            return;
+        }
+    } else {
+        chosen = candidates.front();
+    }
 
     // For ruby_message_buffer we use functionalWriteBuffers directly;
     // the buffer walk needs the packet to carry a write command and
@@ -541,11 +593,17 @@ FIMController::injectRubyControllerFault()
         delete wr_pkt;
         delete read_pkt;
     } else {
-        // mshr / tbe / directory: read, flip, write.
+        // mshr / tbe / directory: read, flip, write. Single chosen
+        // controller (first eligible non-Directory for cache-side
+        // types; the Directory for ruby_directory). A holder-walk
+        // across controllers was attempted to reach at-rest lines that
+        // reside in a level other than `chosen`, but the SLICC-autogen
+        // functionalRead dereferences unconditionally and segfaults
+        // when a controller has no mapping for block_addr - so the
+        // walk is unsafe without a per-protocol "holds this block?"
+        // predicate. Deferred to the metadata-injector follow-on; today
+        // only the chosen controller is probed (pre-existing contract).
         chosen->functionalRead(block_addr, read_pkt);
-        // The autogen's functionalRead unconditionally calls
-        // testAndRead, so buf now holds whatever block state the
-        // controller has for block_addr (whether in TBE or in cache).
         int byte_off = (addr - block_addr) & (block_bytes - 1);
         uint8_t original_byte = buf[byte_off];
         original_word = original_byte;
@@ -988,6 +1046,7 @@ FIMController::writeReport(const std::string &targetDesc,
         << "  \"fault_model\": \"" << faultModel << "\",\n"
         << "  \"fault_mask\": \"0x"
             << csprintf("%016lx", faultMask) << "\",\n"
+        << "  \"mask_source\": \"" << maskSource << "\",\n"
         << "  \"original_value\": \"0x"
             << csprintf("%016lx", original) << "\",\n"
         << "  \"faulty_value\": \"0x"

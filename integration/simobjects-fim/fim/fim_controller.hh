@@ -58,6 +58,12 @@ class FIMController : public ProbeListenerObject
     const std::string faultType;
     const std::string targetName;
     uint64_t faultMask;
+    // phase-6e: where faultMask came from. "explicit" when the
+    // Python launcher passed a nonzero --fault-mask (the faultlist's
+    // bit_position), "rng_fallback" when the constructor drew one from
+    // gem5's default-seeded random_mt. Emitted in injection_report.json
+    // so injections.csv and the report can never silently disagree.
+    std::string maskSource;
     const std::string faultModel;
     const uint64_t injectAtInstruction;
     const uint64_t warmupInstructions;

@@ -281,15 +281,38 @@ def main():
 
     # Phase-14c: nvm_tags needs the NVMainMemory handle (the directory's
     # backing store created by Ruby.create_system).
+    # Phase-6e (D4): the memory param was wired ONLY for nvm_tags, but the
+    # C++ dumpState() guards the observable-variables block with
+    # `!observableAddrs.empty() && mem` - so every ruby_* injection dumped
+    # NO variables, the bridge produced observed=None, and the classifier
+    # degenerated to all-SDC regardless of the actual outcome. Wire the
+    # backing store for every fault type; nvm_tags keeps its hard
+    # NVMainMemory requirement.
+    mem_ctrls = getattr(system, "mem_ctrls", None) or []
+    nvmain_handle = next(
+        (c for c in mem_ctrls if isinstance(c, NVMainMemory)), None)
     if args.fault_type == "nvm_tags":
-        mem_ctrls = getattr(system, "mem_ctrls", None) or []
-        nvmain_handle = next(
-            (c for c in mem_ctrls if isinstance(c, NVMainMemory)), None)
         if nvmain_handle is None:
             raise RuntimeError(
                 "nvm_tags requires an NVMainMemory instance in "
                 f"system.mem_ctrls (got {[type(c).__name__ for c in mem_ctrls]})")
         system.fim_controller.memory = nvmain_handle
+    else:
+        # The memory Param is typed AbstractMemory; a mem_ctrls entry may be
+        # a MemCtrl wrapper whose AbstractMemory lives at .dram (same shape
+        # fim_inject.py handles). Pick the first real AbstractMemory.
+        backing = nvmain_handle
+        if backing is None:
+            for _c in mem_ctrls:
+                if isinstance(_c, AbstractMemory):  # noqa: F405
+                    backing = _c
+                    break
+                _d = getattr(_c, "dram", None)
+                if isinstance(_d, AbstractMemory):  # noqa: F405
+                    backing = _d
+                    break
+        if backing is not None:
+            system.fim_controller.memory = backing
 
     root = Root(full_system=False, system=system)  # noqa: F405
     m5.instantiate()
