@@ -132,6 +132,7 @@ FIMController::FIMController(const Params &p)
       committedInsts(0),
       injected(false),
       ultraAttempted(false),
+      injectAttempted(false),
       warmupComplete(warmupInstructions == 0),
       stats(this)
 {
@@ -331,21 +332,27 @@ FIMController::onInstCommit(const uint64_t &val)
     if (injected)
         return;
 
-    // Warmup phase: skip counting until warmup is complete
+    // phase-0.7g: committedInsts is the ABSOLUTE retired-instruction
+    // count, the same clock the Python faultlist draws inject_at from
+    // (golden trace icounts) and the same number injections.csv prints.
+    // Before, warmup reset the counter to 0, so with warmup_instructions
+    // = N every injection silently landed N instructions later than the
+    // CSV said, and on a short benchmark (fibonacci, 6.7k instructions,
+    // N=1000) it never landed at all while the rows read "masked".
+    // Warmup now only GATES injection; it never rebases the clock.
+    committedInsts++;
     if (!warmupComplete) {
-        committedInsts++;
         if (committedInsts >= warmupInstructions) {
             warmupComplete = true;
-            committedInsts = 0;
             DPRINTF(FIM, "Warmup complete after %lu instructions\n",
                     warmupInstructions);
+        } else {
+            return;
         }
-        return;
     }
 
-    committedInsts++;
-
-    if (committedInsts >= injectAtInstruction) {
+    if (committedInsts >= injectAtInstruction && !injectAttempted) {
+        injectAttempted = true;
         DPRINTF(FIM, "Injection trigger at instruction %lu (target=%lu)\n",
                 committedInsts, injectAtInstruction);
         injectFault();

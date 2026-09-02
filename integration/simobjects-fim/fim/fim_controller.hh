@@ -117,6 +117,13 @@ class FIMController : public ProbeListenerObject
     // Phase-1.3b: guards against the commit-probe retry storm after a
     // failed ultra injection (see injectUltraFault docblock).
     bool ultraAttempted;
+    // phase-0.7g: single-shot trigger. Before, a failed attempt (no valid
+    // block, no holder, slot not valid) left `injected` false and
+    // onInstCommit re-tried on EVERY later instruction, so the fault
+    // silently landed at a later instant than injections.csv documents
+    // (or spammed a warning per instruction). One attempt at the
+    // requested instant; a miss is a miss.
+    bool injectAttempted;
     bool warmupComplete;
 
     /* ---- Probe listener callbacks ---- */
