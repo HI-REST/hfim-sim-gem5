@@ -793,6 +793,26 @@ FIMController::injectCacheFault()
     uint8_t original = targetBlk->data[offset];
     uint8_t mask = static_cast<uint8_t>(faultMask & 0xFF);
 
+    // phase-1.5 semantics restored (regressed silently by the phase-13b
+    // shadow map, which only knows XOR): fold the fault MODEL into the
+    // mask the shadow map applies. bit_flip keeps the raw mask;
+    // stuck_at_0 clears only the masked bits that are currently 1;
+    // stuck_at_1 sets only the masked bits that are currently 0. The
+    // report's faulty value is then original ^ mask, exactly the byte
+    // the ECC decode will present, and A1.5.1/A1.5.2 hold again.
+    {
+        uint8_t faulty_byte = applyFaultModelByte(original, mask);
+        mask = static_cast<uint8_t>(original ^ faulty_byte);
+        if (mask == 0) {
+            warn("FIMController: cache %s fault at set=%d way=%d off=%d "
+                 "is a no-op on original=0x%02x (masked bits already at "
+                 "the stuck value); injection NOT performed.",
+                 faultModel.c_str(), targetBlk->getSet(),
+                 targetBlk->getWay(), offset, original);
+            return;
+        }
+    }
+
     // Phase-13b: shadow-map injection. The byte is NOT written to
     // blk->data here. We register a fault record with BaseCache; the
     // ECC decode oracle runs at the NEXT read on this block in
