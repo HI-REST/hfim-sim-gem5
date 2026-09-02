@@ -53,6 +53,9 @@ class FIMController : public ProbeListenerObject
     // a RubySystem - in which case ruby_* targets are reachable.
     ruby::RubySystem *rubySystem;
     Addr rubyTargetAddr;
+    // phase-1.1 A1.1.4: explicit cache set/way (-1 = random valid block)
+    const int cacheSet;
+    const int cacheWay;
 
     /* ---- Fault parameters ---- */
     const std::string faultType;

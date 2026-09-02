@@ -102,6 +102,8 @@ FIMController::FIMController(const Params &p)
       mem(p.memory),
       rubySystem(p.ruby_system),
       rubyTargetAddr(p.ruby_target_addr),
+      cacheSet(p.cache_set),
+      cacheWay(p.cache_way),
       faultType(p.fault_type),
       targetName(p.target_name),
       faultMask(p.fault_mask),
@@ -743,22 +745,41 @@ FIMController::injectCacheFault()
     // see fim_cache_access.hh for details)
     BaseTags *cacheTags = targetCache->getTags();
 
-    // Collect pointers to all valid blocks
-    std::vector<CacheBlk*> validBlocks;
-    cacheTags->forEachBlk([&](CacheBlk &blk) {
-        if (blk.isValid()) {
-            validBlocks.push_back(&blk);
+    CacheBlk *targetBlk = nullptr;
+    if (cacheSet >= 0 && cacheWay >= 0) {
+        // phase-1.1 A1.1.4: explicit slot. The Python side validated the
+        // range against the cache geometry; here we only refuse a slot
+        // that holds no valid line (nothing to flip, no report written,
+        // the campaign row becomes an infrastructure failure rather than
+        // a fake masked).
+        auto *entry = cacheTags->findBlockBySetAndWay(cacheSet, cacheWay);
+        targetBlk = static_cast<CacheBlk *>(entry);
+        if (targetBlk == nullptr || !targetBlk->isValid()) {
+            warn("FIMController: requested cache slot set=%d way=%d is "
+                 "%s at instruction %lu; injection NOT performed.",
+                 cacheSet, cacheWay,
+                 targetBlk == nullptr ? "out of range" : "not valid",
+                 committedInsts);
+            return;
         }
-    });
+    } else {
+        // Collect pointers to all valid blocks
+        std::vector<CacheBlk*> validBlocks;
+        cacheTags->forEachBlk([&](CacheBlk &blk) {
+            if (blk.isValid()) {
+                validBlocks.push_back(&blk);
+            }
+        });
 
-    if (validBlocks.empty()) {
-        warn("FIMController: no valid cache blocks found for injection");
-        return;
+        if (validBlocks.empty()) {
+            warn("FIMController: no valid cache blocks found for injection");
+            return;
+        }
+
+        // Select random valid block
+        targetBlk = validBlocks[
+            random_mt.random<int>(0, validBlocks.size() - 1)];
     }
-
-    // Select random valid block
-    CacheBlk *targetBlk = validBlocks[
-        random_mt.random<int>(0, validBlocks.size() - 1)];
 
     if (!targetBlk->data) {
         warn("FIMController: selected cache block has no data array");
