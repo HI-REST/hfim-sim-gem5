@@ -30,6 +30,8 @@
 #include "mem/packet.hh"
 #include "mem/request.hh"
 #include "mem/se_translating_port_proxy.hh"
+#include "mem/page_table.hh"
+#include "sim/process.hh"
 #include "sim/core.hh"
 #include "sim/cur_tick.hh"
 // Phase-6 Ruby coherence: needed by injectRubyControllerFault to
@@ -504,6 +506,34 @@ FIMController::injectRubyControllerFault()
         "Pass it via fim_inject_ruby.py --ruby-target-addr 0x... .",
         faultType.c_str());
 
+    // phase-6e D9 (found by the phase-6.1 diagnosis 2026-09-02): the
+    // Python side resolves ruby_target_addr from the ELF symbol table,
+    // i.e. a VIRTUAL address, but Ruby controllers are keyed by PHYSICAL
+    // block address. Under SE mode the process page table maps VAs to
+    // whatever physical pages gem5 handed out (VA 0x80000000 -> PA 0x0
+    // in the 2-hart run), so every ruby_* injection before this fix
+    // probed the wrong physical line. Translate through the process
+    // page table, exactly as the memory injector and the observable
+    // dump do via SETranslatingPortProxy. Full-system (identity or
+    // MMU-managed) is not a supported Ruby target yet; refuse rather
+    // than guess.
+    {
+        ThreadContext *tc = cpu->getContext(0);
+        Process *proc = tc ? tc->getProcessPtr() : nullptr;
+        fatal_if(proc == nullptr,
+            "FIMController: ruby_* injection needs an SE-mode process "
+            "page table to translate ruby_target_addr=0x%lx", addr);
+        Addr paddr = 0;
+        if (!proc->pTable->translate(addr, paddr)) {
+            warn("FIMController: ruby_* target VA 0x%lx is not mapped in "
+                 "the process page table at instruction %lu; injection "
+                 "NOT performed, report not written.", addr, committedInsts);
+            return;
+        }
+        DPRINTF(FIM, "Ruby target VA 0x%lx -> PA 0x%lx\n", addr, paddr);
+        addr = paddr;
+    }
+
     // Build a Packet for functionalRead/Write. Block-aligned per
     // gem5's functional access contract.
     Addr block_addr = addr & ~(static_cast<Addr>(block_bytes) - 1);
@@ -557,8 +587,15 @@ FIMController::injectRubyControllerFault()
         // returns NotPresent when neither holds the block. Walk the
         // cache-side candidates and take the first holder.
         for (auto *ctrl : candidates) {
-            if (ctrl->getAccessPermission(block_addr) !=
-                    ruby::AccessPermission_NotPresent) {
+            const auto perm = ctrl->getAccessPermission(block_addr);
+            // NotPresent: no TBE and no entry (functionalRead would
+            // segfault). Invalid: an entry exists but the line is in I
+            // (a stale copy the protocol will never read again); the
+            // 2-hart handoff campaign showed every pick landing on
+            // L1Cache-0's stale copy while L1Cache-1 owned the line,
+            // 36/36 masked. Only a readable/writable/busy holder counts.
+            if (perm != ruby::AccessPermission_NotPresent &&
+                perm != ruby::AccessPermission_Invalid) {
                 chosen = ctrl;
                 break;
             }

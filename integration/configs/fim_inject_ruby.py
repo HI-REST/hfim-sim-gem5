@@ -317,6 +317,21 @@ def main():
     root = Root(full_system=False, system=system)  # noqa: F405
     m5.instantiate()
 
+    # Phase-6.1 (SMP under SE): Process::initState() (src/sim/process.cc)
+    # activates ONLY contextIds[0]; every other CPU the Process is
+    # assigned to stays HALTED until the workload issues clone(), which is
+    # how gem5 SE brings up a second context (src/sim/syscall_emul.hh
+    # doClone: System::threads.findFree() -> shared page table -> copy
+    # regs -> set sp -> activate). It cannot be done from here: neither
+    # System nor BaseCPU exports a thread-context handle to Python (the
+    # earlier `system.threads[1:]` hunk raised AttributeError right after
+    # instantiate). The multi-hart workload therefore spawns its own
+    # secondary context with clone() from hart 0's start.S and dispatches
+    # on the clone return value (the child's contextId is what mhartid
+    # would read; M-mode CSRs are illegal in SE's U-mode). See
+    # FIM-client/benchmarks/coherence_handoff/start.S (FIM_GEM5_SE) and
+    # plans/phases/phase-6.1-baremetal-smp/SPEC.md (G-C diagnosis).
+
     print(f"FIM Ruby Injection Run: {args.cmd}")
     print(f"  fault_type={args.fault_type} "
           f"target_addr=0x{args.ruby_target_addr:x} "
@@ -331,6 +346,12 @@ def main():
     print(f"Exiting @ tick {m5.curTick()} because {exit_cause}")
     print(f"FIM_EXIT_CAUSE: {exit_cause}")
     print(f"FIM_TOTAL_INSTRUCTIONS: {cpu0.totalInsts()}")
+    # Phase-6.1: per-hart retired counts so a multi-CPU run shows on its
+    # face whether the secondary context ever ran. Single-CPU output is
+    # unchanged.
+    if args.num_cpus > 1:
+        for i, c in enumerate(system.cpu):
+            print(f"FIM_CPU{i}_INSTRUCTIONS: {c.totalInsts()}")
 
     # Stats dump (same teardown-safety pattern as fim_inject.py).
     m5.stats.dump()
