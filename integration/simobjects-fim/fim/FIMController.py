@@ -31,6 +31,12 @@ class FIMController(ProbeListenerObject):
     # --- Optional connections (needed for cache/memory injection) ---
     target_cache = Param.BaseCache(NULL,
         "Cache to inject into (L1D, L1I, or L2)")
+    # phase-1.1 A1.1.4 (landed 2026-09-02): explicit set/way targeting for
+    # cache injection. -1 keeps the random valid-block draw.
+    cache_set = Param.Int(-1,
+        "Cache set index to inject into (-1 = random valid block)")
+    cache_way = Param.Int(-1,
+        "Cache way index to inject into (-1 = random valid block)")
     memory = Param.AbstractMemory(NULL,
         "Memory controller for memory injection")
     # Phase-6 Ruby coherence: when set, ruby_{mshr,tbe,directory,
