@@ -72,4 +72,4 @@ echo "  nm -D build/RISCV/gem5.opt | grep -i nvmain | head"
 nm -D build/RISCV/gem5.opt 2>/dev/null | grep -i nvmain | head || true
 echo
 echo "Phase-4 verify:"
-echo "  cd /opt/fim && plans/phases/phase-4-nvmain/verify.sh --live"
+echo "  cd /opt/fim && phases/phase-4-nvmain/verify.sh --live"
