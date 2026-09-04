@@ -8,12 +8,12 @@
 # (./scripts/build_gem5_local.sh RISCV) so HAVE_DRAMSIM3 is picked up.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-DST="$REPO/vendor/nv-gem5/ext/dramsim3/DRAMsim3"
+DST="$REPO/gem5/ext/dramsim3/DRAMsim3"
 PIN="${DRAMSIM3_COMMIT:-2981759}"
 IMAGE="${FIM_GEM5_BUILDER_IMAGE:-fim-gem5-builder:latest}"
 if [ ! -d "$DST/.git" ]; then
     git clone -q https://github.com/umd-memsys/DRAMsim3 "$DST"
 fi
 git -C "$DST" checkout -q "$PIN"
-docker run --rm -v "$REPO:/work" -w /work/vendor/nv-gem5/ext/dramsim3/DRAMsim3 "$IMAGE" make -j8
+docker run --rm -v "$REPO:/work" -w /work/gem5/ext/dramsim3/DRAMsim3 "$IMAGE" make -j8
 ls -la "$DST/libdramsim3.so"

@@ -1,0 +1,31 @@
+# hfim-sim-gem5 manifest. Read by hfim-core at campaign setup.
+name: hfim-sim-gem5
+version: 23.0.1            # nv-gem5 v23.0 fork + FIM injector; bump major when the
+                           # injector contract (report shape, params) changes
+core: ">=1.1,<2"           # hfim-core versions this simulator is built against
+backends: [gem5, gem5-ruby]
+sdk:
+  build_target: gem5-se    # what the SDK must produce for this simulator
+boards:                    # board specs (core: fim/configs/boards/) this simulator honours
+  - xuantie_c906
+  - xuantie_c906_ruby_nvmain
+configs:                   # gem5 config scripts, relative to this repo
+  golden: integration/configs/fim_golden.py
+  inject: integration/configs/fim_inject.py
+  inject_ruby: integration/configs/fim_inject_ruby.py
+runtime:
+  docker:
+    image: hfim-sim-gem5:23.0.1
+    binary:
+      gem5: /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt
+      gem5-ruby: /opt/hfim-sim-gem5/gem5/build/RISCV_MESI_Two_Level/gem5.opt
+    root: /opt/hfim-sim-gem5
+  native:
+    install: install.sh
+    binary:
+      gem5: ${HFIM_SIM_GEM5}/gem5/build/RISCV/gem5.opt
+      gem5-ruby: ${HFIM_SIM_GEM5}/gem5/build/RISCV_MESI_Two_Level/gem5.opt
+    root: ${HFIM_SIM_GEM5}
+env:
+  LD_LIBRARY_PATH: ${root}/gem5/ext/dramsim3/DRAMsim3
+firmware: []

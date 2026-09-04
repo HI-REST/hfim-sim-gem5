@@ -18,7 +18,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 VARIANT="${1:-RISCV_MESI_Two_Level}"
 JOBS="${2:--j8}"
 IMAGE="${FIM_GEM5_BUILDER_IMAGE:-fim-gem5-builder:latest}"
-EXTRAS="/work/fim-gem5-integration/simobjects-fim/fim:/work/vendor/nv-NVmain"
+EXTRAS="/work/integration/simobjects-fim/fim:/work/nvmain"
 
-exec docker run --rm -v "$REPO:/work" -w /work/vendor/nv-gem5 "$IMAGE" \
+exec docker run --rm -v "$REPO:/work" -w /work/gem5 "$IMAGE" \
     scons "$JOBS" bitflip=1 EXTRAS="$EXTRAS" "build/$VARIANT/gem5.opt"

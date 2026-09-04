@@ -1,0 +1,4 @@
+gem5/build/
+gem5/ext/dramsim3/DRAMsim3/
+__pycache__/
+*.pyc
