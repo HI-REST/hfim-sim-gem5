@@ -4,10 +4,12 @@
 FROM ghcr.io/gem5/ubuntu-22.04_all-dependencies:v23-0 AS builder
 ARG JOBS=8
 WORKDIR /opt/hfim-sim-gem5
+# Build inputs only: the config scripts and manifest are NOT build inputs,
+# so editing them must not invalidate the (hour-long) scons layer.
 COPY gem5/ gem5/
 COPY nvmain/ nvmain/
-COPY integration/ integration/
-COPY install.sh manifest.yaml ./
+COPY integration/simobjects-fim/ integration/simobjects-fim/
+COPY install.sh ./
 RUN apt-get update -qq && apt-get install -y -qq git >/dev/null && rm -rf /var/lib/apt/lists/*
 RUN ./install.sh -j${JOBS} all
 
@@ -19,5 +21,6 @@ COPY --from=builder /opt/hfim-sim-gem5/gem5/ext/dramsim3/DRAMsim3/libdramsim3.so
 COPY --from=builder /opt/hfim-sim-gem5/gem5/configs gem5/configs
 COPY integration/configs integration/configs
 COPY manifest.yaml ./
+# amd64 image: on Apple Silicon Docker runs it under emulation (slower, works).
 ENV LD_LIBRARY_PATH=/opt/hfim-sim-gem5/gem5/ext/dramsim3/DRAMsim3
 LABEL org.hfim.simulator=hfim-sim-gem5
