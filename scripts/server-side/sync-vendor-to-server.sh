@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync vendor/nv-gem5/ and vendor/nv-NVmain/ from this repo to the
+# Sync gem5/ and nvmain/ from this repo to the
 # build server. Source-of-truth lives in vendor/ as of the
 # d048f83 vendor commit; the server's ~/nv-{gem5,NVmain}
 # trees are DOWNSTREAM.
@@ -23,14 +23,14 @@ REMOTE_NVMAIN="${REMOTE_NVMAIN:-~/nv-NVmain}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
-if [ ! -d vendor/nv-gem5 ] || [ ! -d vendor/nv-NVmain ]; then
-    echo "ERROR: vendor/nv-gem5 or vendor/nv-NVmain missing. Run from repo root."
+if [ ! -d gem5 ] || [ ! -d nvmain ]; then
+    echo "ERROR: gem5 or nvmain missing. Run from repo root."
     exit 1
 fi
 
 echo "== Syncing vendor/ -> $REMOTE =="
-echo "  vendor/nv-gem5/   -> $REMOTE:$REMOTE_GEM5/"
-echo "  vendor/nv-NVmain/ -> $REMOTE:$REMOTE_NVMAIN/"
+echo "  gem5/   -> $REMOTE:$REMOTE_GEM5/"
+echo "  nvmain/ -> $REMOTE:$REMOTE_NVMAIN/"
 echo
 echo "Excluded: build/, .git/, __pycache__/"
 echo
@@ -50,8 +50,8 @@ RSYNC_OPTS=(
     --exclude='.sconsign.dblite'
 )
 
-rsync "${RSYNC_OPTS[@]}" vendor/nv-gem5/   "$REMOTE:$REMOTE_GEM5/"
-rsync "${RSYNC_OPTS[@]}" vendor/nv-NVmain/ "$REMOTE:$REMOTE_NVMAIN/"
+rsync "${RSYNC_OPTS[@]}" gem5/   "$REMOTE:$REMOTE_GEM5/"
+rsync "${RSYNC_OPTS[@]}" nvmain/ "$REMOTE:$REMOTE_NVMAIN/"
 
 echo
 echo "== Sync complete =="
@@ -66,5 +66,5 @@ cat <<EOF
     -v $REMOTE_NVMAIN:$REMOTE_NVMAIN \\
     -v ~/hfim/fim-gem5-integration:~/hfim/fim-gem5-integration \\
     ghcr.io/gem5/ubuntu-22.04_all-dependencies:v23-0 bash -c \\
-    "cd $REMOTE_GEM5 && scons EXTRAS=$REMOTE_NVMAIN:~/hfim/fim-gem5-integration/simobjects-fim bitflip=1 build/RISCV/gem5.opt -j 8"'
+    "cd $REMOTE_GEM5 && scons EXTRAS=$REMOTE_NVMAIN:~/hfim/integration/simobjects-fim bitflip=1 build/RISCV/gem5.opt -j 8"'
 EOF
