@@ -28,4 +28,5 @@ runtime:
     root: ${HFIM_SIM_GEM5}
 env:
   LD_LIBRARY_PATH: ${root}/gem5/ext/dramsim3/DRAMsim3
+  FIM_GEM5_CONFIGS: ${root}/gem5/configs
 firmware: []

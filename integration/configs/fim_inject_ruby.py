@@ -46,9 +46,13 @@ def _resolve_gem5_configs():
     # sys.argv[0] is the script path; gem5 binary lives elsewhere.
     # Walk known candidates - the docker mount + the host layout +
     # whatever m5.options carries.
+    _here = os.path.dirname(os.path.abspath(__file__))
     for candidate in (
-        "/work/nv-gem5/configs",        # docker mount
-        "~/nv-gem5/configs",  # host
+        # hfim-sim-gem5 package layout: <root>/integration/configs/<this>
+        # next to <root>/gem5/configs (image and native install alike)
+        os.path.normpath(os.path.join(_here, "..", "..", "gem5", "configs")),
+        "/work/nv-gem5/configs",        # legacy docker mount
+        "~/nv-gem5/configs",  # legacy host
     ):
         if os.path.isdir(os.path.join(candidate, "common")):
             return candidate
