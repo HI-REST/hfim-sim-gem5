@@ -1,7 +1,11 @@
 # hfim-sim-gem5 manifest. Read by hfim-core at campaign setup.
 name: hfim-sim-gem5
-version: 23.0.1            # nv-gem5 v23.0 fork + FIM injector; bump major when the
+version: 23.0.2            # nv-gem5 v23.0 fork + FIM injector; bump major when the
                            # injector contract (report shape, params) changes
+                           # 23.0.2: the Ruby route reads a physical address
+                           # (was passing a virtual one) and walks past
+                           # controllers holding no valid copy of the line.
+                           # Ruby results from 23.0.1 are not comparable.
 core: ">=1.1,<2"           # hfim-core versions this simulator is built against
 backends: [gem5, gem5-ruby]
 sdk:
@@ -15,7 +19,7 @@ configs:                   # gem5 config scripts, relative to this repo
   inject_ruby: integration/configs/fim_inject_ruby.py
 runtime:
   docker:
-    image: hfim-sim-gem5:23.0.1
+    image: hfim-sim-gem5:23.0.2
     binary:
       gem5: /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt
       gem5-ruby: /opt/hfim-sim-gem5/gem5/build/RISCV_MESI_Two_Level/gem5.opt
