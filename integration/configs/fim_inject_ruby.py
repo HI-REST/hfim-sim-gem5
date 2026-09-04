@@ -19,7 +19,7 @@ common helpers (parse_args, build_system) via fim_system.py.
 
 Hard requirements:
 - Must run under a gem5.opt built with --protocol=MESI_Two_Level
-  (see plans/phases/phase-6-ruby-coherence/SPEC.md for the build
+  (see phases/phase-6-ruby-coherence/SPEC.md for the build
   recipe).
 - args.num_cpus must be >= 2. Single-CPU Ruby is technically
   legal but coherence traffic is zero, so injection lands on
@@ -330,7 +330,7 @@ def main():
     # on the clone return value (the child's contextId is what mhartid
     # would read; M-mode CSRs are illegal in SE's U-mode). See
     # FIM-client/benchmarks/coherence_handoff/start.S (FIM_GEM5_SE) and
-    # plans/phases/phase-6.1-baremetal-smp/SPEC.md (G-C diagnosis).
+    # phases/phase-6.1-baremetal-smp/SPEC.md (G-C diagnosis).
 
     print(f"FIM Ruby Injection Run: {args.cmd}")
     print(f"  fault_type={args.fault_type} "

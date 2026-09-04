@@ -204,7 +204,7 @@ FIMController::init()
         // Phase-6 Ruby coherence subsystem targets. Reach the
         // SLICC-generated AbstractController state via
         // injectRubyControllerFault. Requires a gem5.opt built with
-        // --protocol=MESI_Two_Level (see plans/phases/phase-6-*).
+        // --protocol=MESI_Two_Level (see phases/phase-6-*).
         "ruby_mshr", "ruby_tbe", "ruby_directory", "ruby_message_buffer",
         "nvm_tags", // phase-14c: NVM-resident tag store fault target
     };
@@ -388,7 +388,7 @@ FIMController::onInstCommit(const uint64_t &val)
  *     mode, short-circuiting this handler before it could even read
  *     the counter. Dropping the warmup guard + reading the CPU stat
  *     decouples the observability path from the injection state
- *     machine. See plans/phases/phase-0.7c-pc-probe-harvest/SPEC.md.
+ *     machine. See phases/phase-0.7c-pc-probe-harvest/SPEC.md.
  * ================================================================ */
 
 void
@@ -862,7 +862,7 @@ FIMController::injectCacheFault()
     // is intentionally retired. The synchronous oracle was a counter,
     // not a model: by undoing the write inside the same C++ frame,
     // no other SimObject ever observed the corruption. See
-    // plans/phases/phase-13b-cache-ecc-on-read/RESEARCH_BRIEF.md.
+    // phases/phase-13b-cache-ecc-on-read/RESEARCH_BRIEF.md.
     Addr blkAddr = targetCache->fimGetBlockAddr(targetBlk);
     bool dirtyAtInj = targetBlk->isSet(CacheBlk::DirtyBit);
     targetCache->registerFimEccFault(blkAddr, (unsigned)offset, mask,
