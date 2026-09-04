@@ -1,22 +1,41 @@
 # hfim-sim-gem5
 
-The gem5 simulator package for HFIM: the nv-gem5 v23 fork (`gem5/`, with
-our cache/ECC/NVMain patches), NVMain (`nvmain/`), the FIM SimObjects and
-config scripts (`integration/`), DRAMsim3 (fetched by install.sh), and a
-`manifest.yaml` that tells hfim-core how to use it.
+gem5, packaged for HFIM: the simulator, NVMain, and the fault injector
+compiled into it. A campaign that targets caches, coherence structures
+or memory models names this package and the version it needs.
 
-Two runtime forms, one manifest:
+Full documentation is in
+[hfim-docs](https://github.com/HI-REST/hfim-docs).
 
-- laptop: `./build.sh` produces the image `hfim-sim-gem5:<version>` with
-  both binaries inside; core runs campaigns through it with
-  `HFIM_RUNTIME=docker`.
-- server: `./install.sh` builds in place; export `HFIM_SIM_GEM5=$(pwd)` and
-  run with `HFIM_RUNTIME=native`.
+## Build it
 
-Variants: `build/RISCV/gem5.opt` (classic caches, backend `gem5`) and
-`build/RISCV_MESI_Two_Level/gem5.opt` (Ruby MESI, backend `gem5-ruby`).
+On a laptop, as an image:
 
-History: extracted from HFIM on 2026-09-04 with git filter-repo
-(`vendor/nv-gem5` -> `gem5/`, `vendor/nv-NVmain` -> `nvmain/`,
-`fim-gem5-integration` -> `integration/`, the build scripts -> `scripts/`).
-`VENDOR_README.md` lists the patches applied to gem5 and NVMain.
+    ./build.sh                    # produces hfim-sim-gem5:<version>
+
+On a server, in place:
+
+    ./install.sh                  # builds both variants and DRAMsim3
+    export HFIM_SIM_GEM5=$PWD
+
+Either way `manifest.yaml` tells hfim-core where the binaries are, which
+backends they provide, and which core versions they work with.
+
+## What is here
+
+| Directory | What it is |
+|---|---|
+| `gem5/` | the nv-gem5 fork, with the patches listed in `VENDOR_README.md` |
+| `nvmain/` | NVMain, for non-volatile memory models |
+| `integration/` | the FIM SimObjects and the gem5 config scripts |
+
+Two binaries are built, because a gem5 binary carries one coherence
+protocol: `build/RISCV/gem5.opt` for classic caches (backend `gem5`) and
+`build/RISCV_MESI_Two_Level/gem5.opt` for Ruby MESI (backend
+`gem5-ruby`).
+
+## Contributing
+
+The injector is `integration/simobjects-fim/fim/fim_controller.cc`. It
+compiles against this fork and not against upstream gem5, so it is
+versioned here rather than in core.
