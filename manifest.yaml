@@ -1,5 +1,8 @@
 # hfim-sim-gem5 manifest. Read by hfim-core at campaign setup.
 name: hfim-sim-gem5
+description: >-
+  gem5 23.0 (the nv-gem5 fork with NVMain) and HFIM's fault injectors, with
+  the classic and the Ruby memory systems; runs gem5-se benchmarks.
 version: 23.0.2            # nv-gem5 v23.0 fork + FIM injector; bump major when the
                            # injector contract (report shape, params) changes
                            # 23.0.2: the Ruby route reads a physical address
