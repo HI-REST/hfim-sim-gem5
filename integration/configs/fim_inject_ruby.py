@@ -243,8 +243,10 @@ def build_ruby_system(args):
         cpu.dcache_port = seq.in_ports
 
     # Workload: run args.cmd on cpu0. Other CPUs run the same binary
-    # for thread parallelism in SE mode.
-    process = Process(cmd=[args.cmd])
+    # for thread parallelism in SE mode. argv[0] is the ELF's name, as in
+    # fim_system.benchmark_process, so the guest stack is the same on
+    # every host.
+    process = Process(cmd=[os.path.basename(args.cmd)], executable=args.cmd, env=[])
     for cpu in cpus:
         cpu.workload = process
         cpu.createThreads()

@@ -13,6 +13,8 @@ board said).
 """
 
 import argparse
+import os
+
 import m5
 from m5.objects import *
 from m5.util import addToPath
@@ -151,6 +153,16 @@ def _build_mem_ctrl(args, mem_range):
     raise ValueError(f"Unknown mem_backend: {backend}")
 
 
+def benchmark_process(path):
+    """The SE process of a benchmark, the same on every host: gem5 puts
+    argv and the environment on the guest's stack, so argv[0] is the ELF's
+    name, not the host path it was read from. With the host path, the C
+    library's startup ran a different number of instructions on each
+    machine (428 between two hosts for fibonacci), and the stack, and so
+    the cache lines, lay elsewhere; the environment stays empty."""
+    return Process(cmd=[os.path.basename(path)], executable=path, env=[])
+
+
 def build_system(args):
     """Build a RISC-V SE-mode system from parsed arguments.
 
@@ -217,7 +229,7 @@ def build_system(args):
     system.system_port = system.membus.cpu_side_ports
 
     # Workload (SE mode)
-    process = Process(cmd=[args.cmd])
+    process = benchmark_process(args.cmd)
     system.cpu.workload = process
     system.cpu.createThreads()
     system.workload = SEWorkload.init_compatible(args.cmd)
