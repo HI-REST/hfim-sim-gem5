@@ -7,8 +7,9 @@ Used by both fim_golden.py and fim_inject.py.
 hfim-core passes the machine the campaign's board.yaml (or the campaign)
 states: --cpu-type, --cpu-clock, --mem-size, --cacheline-size and each
 cache level's size and associativity. There is an L2 only when --l2-size
-is given: a board without one runs without one (23.0.3; before, every
-timing CPU got a 256kB L2 whatever the board said).
+is given: a board without one runs without one, and core says so with
+--no-l2 (23.0.3; before, every timing CPU got a 256kB L2 whatever the
+board said).
 """
 
 import argparse
@@ -38,6 +39,10 @@ def add_common_args(parser):
     parser.add_argument("--l2-size", type=str, default=None,
                         help="L2 size; no L2 unless given")
     parser.add_argument("--l2-assoc", type=int, default=8)
+    # hfim-core says so when the board has no L2: a package older than
+    # 23.0.3 rejects the option instead of building its 256kB L2 silently.
+    parser.add_argument("--no-l2", action="store_true",
+                        help="No L2: the L1s sit on the memory bus")
     # Phase-2 / Phase-4 memory-backend selection
     parser.add_argument(
         "--mem-backend",
@@ -166,6 +171,9 @@ def build_system(args):
         "MinorCPU": MinorCPU,
         "DerivO3CPU": DerivO3CPU,
     }[args.cpu_type]
+
+    if args.no_l2 and args.l2_size:
+        raise SystemExit("fim_system: --no-l2 and --l2-size disagree")
 
     system.cpu = cpu_class()
     system.cpu.createInterruptController()
