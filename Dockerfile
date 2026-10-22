@@ -15,6 +15,13 @@ RUN ./install.sh -j${JOBS} all
 
 FROM ghcr.io/gem5/ubuntu-22.04_all-dependencies:v23-0
 WORKDIR /opt/hfim-sim-gem5
+# The compiler of the gem5-se build target (manifest.yaml sdk.toolchains):
+# a static Linux ELF needs a Linux libc, so the cross gcc and its libc. A
+# benchmark then builds inside this image, on a Mac as on a Linux server.
+# Before the copies below, so editing a config script keeps this layer.
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross >/dev/null \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt gem5/build/RISCV/gem5.opt
 COPY --from=builder /opt/hfim-sim-gem5/gem5/build/RISCV_MESI_Two_Level/gem5.opt gem5/build/RISCV_MESI_Two_Level/gem5.opt
 COPY --from=builder /opt/hfim-sim-gem5/gem5/ext/dramsim3/DRAMsim3/libdramsim3.so gem5/ext/dramsim3/DRAMsim3/libdramsim3.so
