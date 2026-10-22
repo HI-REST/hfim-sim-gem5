@@ -209,11 +209,12 @@ def build_system_from_spec(spec_path: str, cmd: str, mem_override: str = None, a
     # System port
     system.system_port = system.membus.cpu_side_ports
 
-    # Workload (SE mode)
-    process = Process(cmd=[cmd])
+    # Workload (SE mode), the same on every host (fim_system.benchmark_process)
+    from fim_system import benchmark_process
+    process, exe = benchmark_process(cmd)
     system.cpu.workload = process
     system.cpu.createThreads()
-    system.workload = SEWorkload.init_compatible(cmd)
+    system.workload = SEWorkload.init_compatible(exe)
 
     return system, system.cpu, spec
 

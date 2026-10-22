@@ -153,14 +153,44 @@ def _build_mem_ctrl(args, mem_range):
     raise ValueError(f"Unknown mem_backend: {backend}")
 
 
+# Where a benchmark runs from, the same path on every host.
+STAGE = "/tmp/hfim-se"
+
+
+def staged_executable(path):
+    """The ELF, copied to a path that depends only on its content and name:
+    <STAGE>-<sha256 prefix>/<name>. gem5 answers the guest's
+    readlink("/proc/self/exe") with the real host path of the executable,
+    and the C library's startup reads it, so where the repository lay on
+    disk changed the instruction count to fim_init (62 instructions between
+    a Mac and the server for fibonacci) and the stack with it."""
+    import hashlib
+    import tempfile
+    with open(path, "rb") as f:
+        data = f.read()
+    stage = f"{STAGE}-{hashlib.sha256(data).hexdigest()[:16]}"
+    dest = os.path.join(stage, os.path.basename(path))
+    if os.path.isfile(dest):
+        with open(dest, "rb") as f:
+            if f.read() == data:
+                return dest
+    os.makedirs(stage, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=stage)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, dest)       # a run beside this one copies the same bytes
+    return dest
+
+
 def benchmark_process(path):
-    """The SE process of a benchmark, the same on every host: gem5 puts
-    argv and the environment on the guest's stack, so argv[0] is the ELF's
-    name, not the host path it was read from. With the host path, the C
-    library's startup ran a different number of instructions on each
-    machine (428 between two hosts for fibonacci), and the stack, and so
-    the cache lines, lay elsewhere; the environment stays empty."""
-    return Process(cmd=[os.path.basename(path)], executable=path, env=[])
+    """The SE process of a benchmark, the same on every host, and the path
+    gem5 loads it from (staged_executable). gem5 puts argv and the
+    environment on the guest's stack, so argv[0] is the ELF's name and the
+    environment is empty; with the host path as argv[0], fibonacci reached
+    fim_init 428 instructions apart on two hosts."""
+    exe = staged_executable(path)
+    return Process(cmd=[os.path.basename(path)], executable=exe, env=[]), exe
 
 
 def build_system(args):
@@ -229,10 +259,10 @@ def build_system(args):
     system.system_port = system.membus.cpu_side_ports
 
     # Workload (SE mode)
-    process = benchmark_process(args.cmd)
+    process, exe = benchmark_process(args.cmd)
     system.cpu.workload = process
     system.cpu.createThreads()
-    system.workload = SEWorkload.init_compatible(args.cmd)
+    system.workload = SEWorkload.init_compatible(exe)
 
     return system, system.cpu
 
