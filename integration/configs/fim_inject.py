@@ -225,9 +225,11 @@ def main():
         # Phase-13f: cache_tag_parity has no per-level suffix; default
         # to L1D (the most common parity-protected tag array in C906
         # / Cortex-A class). Future phase-13f.b will accept
-        # cache_tag_parity_l1i / _l2 variants.
-        if (args.fault_type == "cache_tag_parity"
-                and args.fault_target == "cache_tag_parity"):
+        # cache_tag_parity_l1i / _l2 variants. cache_tag has no level
+        # either and takes the same L1D; without it the controller had
+        # no target cache and stopped every cache_tag injection.
+        if (args.fault_type in ("cache_tag", "cache_tag_parity")
+                and args.fault_target == args.fault_type):
             args.fault_target = "l1d"
         cache_map = {}
         if hasattr(cpu, "dcache"):
