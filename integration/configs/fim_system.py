@@ -3,6 +3,12 @@ Shared gem5 SE-mode system builder for FIM.
 
 Constructs a RISC-V SE-mode system with configurable CPU, caches, and memory.
 Used by both fim_golden.py and fim_inject.py.
+
+hfim-core passes the machine the campaign's board.yaml (or the campaign)
+states: --cpu-type, --cpu-clock, --mem-size, --cacheline-size and each
+cache level's size and associativity. There is an L2 only when --l2-size
+is given: a board without one runs without one (23.0.3; before, every
+timing CPU got a 256kB L2 whatever the board said).
 """
 
 import argparse
@@ -19,13 +25,18 @@ def add_common_args(parser):
                         choices=["AtomicSimpleCPU", "TimingSimpleCPU",
                                  "MinorCPU", "DerivO3CPU"],
                         help="CPU model")
+    parser.add_argument("--cpu-clock", type=str, default="1GHz",
+                        help="Clock of the CPU and its L1 caches")
     parser.add_argument("--mem-size", type=str, default="256MB",
                         help="Memory size")
+    parser.add_argument("--cacheline-size", type=int, default=64,
+                        help="Cache line size in bytes")
     parser.add_argument("--l1i-size", type=str, default="32kB")
     parser.add_argument("--l1i-assoc", type=int, default=2)
     parser.add_argument("--l1d-size", type=str, default="32kB")
     parser.add_argument("--l1d-assoc", type=int, default=2)
-    parser.add_argument("--l2-size", type=str, default="256kB")
+    parser.add_argument("--l2-size", type=str, default=None,
+                        help="L2 size; no L2 unless given")
     parser.add_argument("--l2-assoc", type=int, default=8)
     # Phase-2 / Phase-4 memory-backend selection
     parser.add_argument(
@@ -146,6 +157,7 @@ def build_system(args):
                                        voltage_domain=VoltageDomain())
     system.mem_mode = "timing" if args.cpu_type != "AtomicSimpleCPU" else "atomic"
     system.mem_ranges = [AddrRange(args.mem_size)]
+    system.cache_line_size = args.cacheline_size
 
     # CPU
     cpu_class = {
@@ -157,6 +169,11 @@ def build_system(args):
 
     system.cpu = cpu_class()
     system.cpu.createInterruptController()
+    # The CPU and its L1 caches run at the board's clock, the buses, the
+    # L2 and memory at the system's (gem5's se.py layout).
+    system.cpu_clk_domain = SrcClockDomain(
+        clock=args.cpu_clock, voltage_domain=system.clk_domain.voltage_domain)
+    system.cpu.clk_domain = system.cpu_clk_domain
 
     # Memory bus
     system.membus = SystemXBar()
@@ -165,16 +182,19 @@ def build_system(args):
     if args.cpu_type != "AtomicSimpleCPU":
         system.cpu.icache = L1ICache(size=args.l1i_size, assoc=args.l1i_assoc)
         system.cpu.dcache = L1DCache(size=args.l1d_size, assoc=args.l1d_assoc)
-        system.l2bus = L2XBar()
-        system.l2cache = L2Cache(size=args.l2_size, assoc=args.l2_assoc)
-
-        # Connect caches
         system.cpu.icache.connectCPU(system.cpu)
         system.cpu.dcache.connectCPU(system.cpu)
-        system.cpu.icache.connectBus(system.l2bus)
-        system.cpu.dcache.connectBus(system.l2bus)
-        system.l2cache.connectCPUSideBus(system.l2bus)
-        system.l2cache.connectMemSideBus(system.membus)
+        if args.l2_size:
+            system.l2bus = L2XBar()
+            system.l2cache = L2Cache(size=args.l2_size, assoc=args.l2_assoc)
+            system.cpu.icache.connectBus(system.l2bus)
+            system.cpu.dcache.connectBus(system.l2bus)
+            system.l2cache.connectCPUSideBus(system.l2bus)
+            system.l2cache.connectMemSideBus(system.membus)
+        else:
+            # No L2: the L1s sit on the memory bus.
+            system.cpu.icache.connectBus(system.membus)
+            system.cpu.dcache.connectBus(system.membus)
     else:
         # AtomicSimpleCPU connects directly to memory bus
         system.cpu.icache_port = system.membus.cpu_side_ports

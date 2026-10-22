@@ -113,10 +113,12 @@ def parse_args():
     parser.add_argument("--cmd", required=True,
                         help="Workload ELF path")
     parser.add_argument("--cpu-type", type=str, default="TimingSimpleCPU",
-                        choices=["TimingSimpleCPU", "DerivO3CPU"],
-                        help="CPU model. Ruby works with both Timing "
+                        choices=["TimingSimpleCPU", "MinorCPU", "DerivO3CPU"],
+                        help="CPU model. Ruby works with Timing, Minor "
                              "and O3; AtomicSimpleCPU bypasses caches "
                              "and is not useful here.")
+    parser.add_argument("--cpu-clock", type=str, default=None,
+                        help="Clock of the CPUs (default: --sys-clock)")
     parser.add_argument("--fault-type", type=str, default="ruby_mshr")
     parser.add_argument("--fault-target", type=str, default="")
     parser.add_argument("--fault-mask", type=lambda s: int(s, 0),
@@ -144,27 +146,25 @@ def parse_args():
                              "the shared-variable address in "
                              "coherence_pingpong.")
 
-    # Phase-6 - swallow the classic-cache args that gem5_controller.py
-    # emits unconditionally. Ruby builds don't use these (the cache
-    # hierarchy is defined by SLICC + ruby_clock), but the controller
-    # forwards them for fim_inject.py compatibility. parse_known_args()
-    # ignores them gracefully rather than erroring at argparse layer.
+    # Phase-6 - swallow the classic checkpoint args that gem5_controller.py
+    # emits unconditionally; SE-mode Ruby boots fresh.
     parser.add_argument("--checkpoint-dir", type=str, default="",
                         help="(Ignored on Ruby path; SE-mode boots fresh.)")
     parser.add_argument("--checkpoint-restore", type=int, default=0,
                         help="(Ignored on Ruby path.)")
-    parser.add_argument("--l1i-size", type=str, default="",
-                        help="(Ignored; Ruby cache geom comes from SLICC.)")
-    parser.add_argument("--l1i-assoc", type=str, default="",
-                        help="(Ignored; Ruby cache geom comes from SLICC.)")
-    parser.add_argument("--l1d-size", type=str, default="",
-                        help="(Ignored; Ruby cache geom comes from SLICC.)")
-    parser.add_argument("--l1d-assoc", type=str, default="",
-                        help="(Ignored; Ruby cache geom comes from SLICC.)")
-    parser.add_argument("--l2-size", type=str, default="",
-                        help="(Ignored; Ruby cache geom comes from SLICC.)")
-    parser.add_argument("--l2-assoc", type=str, default="",
-                        help="(Ignored; Ruby cache geom comes from SLICC.)")
+    # The cache geometry hfim-core passes, spelled as for fim_inject.py.
+    # Each shares its dest with gem5's own option (--l1d_size,
+    # --cacheline_size, ...), which MESI_Two_Level reads to size its L1
+    # and L2 controllers, so the geometry reaches the protocol; gem5's
+    # option, defined first, keeps its default. The protocol always has
+    # its L2: there is no "no L2" here.
+    parser.add_argument("--cacheline-size", type=int,
+                        help="Cache line size in bytes (gem5's --cacheline_size)")
+    for level in ("l1i", "l1d", "l2"):
+        parser.add_argument(f"--{level}-size", type=str,
+                            help=f"{level} size (gem5's --{level}_size)")
+        parser.add_argument(f"--{level}-assoc", type=int,
+                            help=f"{level} associativity (gem5's --{level}_assoc)")
 
     # Use parse_known_args so any further pass-through flags the
     # campaign layer adds in the future don't break the Ruby script.
@@ -194,6 +194,7 @@ def build_ruby_system(args):
     """
     cpu_class = {
         "TimingSimpleCPU": TimingSimpleCPU,
+        "MinorCPU": MinorCPU,
         "DerivO3CPU": DerivO3CPU,
     }[args.cpu_type]
 
@@ -214,6 +215,15 @@ def build_ruby_system(args):
         mem_ranges=[AddrRange(start=0x0, size=args.mem_size)],
     )
     system.mem_mode = "timing"
+    # The CPUs run at the board's clock when hfim-core passes one (the
+    # same --cpu-clock as fim_system.py); Ruby keeps --ruby-clock.
+    if args.cpu_clock:
+        system.cpu_clk_domain = SrcClockDomain(
+            clock=args.cpu_clock,
+            voltage_domain=system.clk_domain.voltage_domain,
+        )
+        for cpu in cpus:
+            cpu.clk_domain = system.cpu_clk_domain
 
     # Ruby create_system needs the system + cpus.
     Ruby.create_system(args, False, system, cpus=cpus)
