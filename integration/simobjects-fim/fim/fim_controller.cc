@@ -106,6 +106,8 @@ FIMController::FIMController(const Params &p)
       rubyTargetAddr(p.ruby_target_addr),
       cacheSet(p.cache_set),
       cacheWay(p.cache_way),
+      cacheAddr(p.cache_addr),
+      cacheByte(p.cache_byte),
       faultType(p.fault_type),
       targetName(p.target_name),
       faultMask(p.fault_mask),
@@ -783,7 +785,16 @@ FIMController::injectCacheFault()
     BaseTags *cacheTags = targetCache->getTags();
 
     CacheBlk *targetBlk = nullptr;
-    if (cacheSet >= 0 && cacheWay >= 0) {
+    if (cacheAddr != 0) {
+        // The line holding this physical address, if the cache has it.
+        targetBlk = cacheTags->findBlock(cacheAddr, false);
+        if (targetBlk == nullptr || !targetBlk->isValid()) {
+            warn("FIMController: cache holds no line for address %#x at "
+                 "instruction %lu; injection NOT performed.",
+                 cacheAddr, committedInsts);
+            return;
+        }
+    } else if (cacheSet >= 0 && cacheWay >= 0) {
         // phase-1.1 A1.1.4: explicit slot. The Python side validated the
         // range against the cache geometry; here we only refuse a slot
         // that holds no valid line (nothing to flip, no report written,
@@ -823,9 +834,10 @@ FIMController::injectCacheFault()
         return;
     }
 
-    // Random byte offset within the block
+    // Byte offset within the block: the one asked for, else random
     unsigned blkSize = targetCache->getBlockSize();
-    int offset = random_mt.random<int>(0, blkSize - 1);
+    int offset = (cacheByte >= 0 && (unsigned)cacheByte < blkSize)
+        ? cacheByte : random_mt.random<int>(0, blkSize - 1);
 
     uint8_t original = targetBlk->data[offset];
     uint8_t mask = static_cast<uint8_t>(faultMask & 0xFF);
@@ -848,6 +860,37 @@ FIMController::injectCacheFault()
                  targetBlk->getWay(), offset, original);
             return;
         }
+    }
+
+    // No ECC on the array (the default, and the XuanTie C906 L1): the
+    // upset is in the SRAM cell, so flip the byte in blk->data itself.
+    // Every later read of that byte sees it; a write to that byte
+    // overwrites it, a write to any other byte of the line leaves it; a
+    // clean eviction drops it; a dirty writeback carries it to the next
+    // level. The shadow map below does none of the last three: it is
+    // erased by a write to any byte of the line, and a dirty writeback
+    // ships blk->data, which it never touched, so the upset never left
+    // the cache.
+    const bool eccOff = !cacheEccEnabled && !checkBitFault &&
+        (cacheEccPolicy.empty() || cacheEccPolicy == "none");
+    if (eccOff) {
+        Addr blkAddr = targetCache->fimGetBlockAddr(targetBlk);
+        bool dirtyAtInj = targetBlk->isSet(CacheBlk::DirtyBit);
+        targetBlk->data[offset] ^= mask;
+        inform("FIM cache in-place flip blkAddr=0x%llx set=%d way=%d "
+               "offset=%d original=0x%02x mask=0x%02x dirty=%d inst=%lu",
+               (unsigned long long)blkAddr, targetBlk->getSet(),
+               targetBlk->getWay(), offset, original, mask,
+               (int)dirtyAtInj, committedInsts);
+        injected = true;
+        stats.faultsInjected++;
+        stats.instrAtInjection = committedInsts;
+        stats.tickAtInjection = curTick();
+        writeReport("cache[set=" + std::to_string(targetBlk->getSet()) +
+                    ",way=" + std::to_string(targetBlk->getWay()) +
+                    ",off=" + std::to_string(offset) + "]",
+                    original, (uint64_t)(original ^ mask));
+        return;
     }
 
     // Phase-13b: shadow-map injection. The byte is NOT written to

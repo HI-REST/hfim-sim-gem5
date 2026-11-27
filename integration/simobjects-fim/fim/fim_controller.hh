@@ -56,6 +56,9 @@ class FIMController : public ProbeListenerObject
     // phase-1.1 A1.1.4: explicit cache set/way (-1 = random valid block)
     const int cacheSet;
     const int cacheWay;
+    // explicit line by physical address (0 = unused) and byte (-1 = random)
+    const Addr cacheAddr;
+    const int cacheByte;
 
     /* ---- Fault parameters ---- */
     const std::string faultType;

@@ -37,6 +37,12 @@ class FIMController(ProbeListenerObject):
         "Cache set index to inject into (-1 = random valid block)")
     cache_way = Param.Int(-1,
         "Cache way index to inject into (-1 = random valid block)")
+    # C906 L1 work (2026-11-27): pick the line by the physical address it
+    # holds, and the byte inside it, instead of set/way or a random draw.
+    cache_addr = Param.Addr(0,
+        "Physical address whose cache line to inject into (0 = unused)")
+    cache_byte = Param.Int(-1,
+        "Byte offset inside the line to flip (-1 = random)")
     memory = Param.AbstractMemory(NULL,
         "Memory controller for memory injection")
     # Phase-6 Ruby coherence: when set, ruby_{mshr,tbe,directory,
