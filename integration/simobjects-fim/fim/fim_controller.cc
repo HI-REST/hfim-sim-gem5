@@ -28,6 +28,9 @@
 #include "fim/ultra_injector.hh"
 #include <set>
 #include "mem/packet.hh"
+#include "mem/port_proxy.hh"
+#include "sim/byteswap.hh"
+#include "sim/sim_exit.hh"
 #include "mem/request.hh"
 #include "mem/se_translating_port_proxy.hh"
 #include "mem/page_table.hh"
@@ -135,6 +138,8 @@ FIMController::FIMController(const Params &p)
       fimExitAddr(p.fim_exit_addr),
       fimInitIcount(ICOUNT_UNSET),
       fimExitIcount(ICOUNT_UNSET),
+      exitAtPc(p.exit_at_pc),
+      exitAtPcDone(false),
       committedInsts(0),
       injected(false),
       ultraAttempted(false),
@@ -142,6 +147,19 @@ FIMController::FIMController(const Params &p)
       warmupComplete(warmupInstructions == 0),
       stats(this)
 {
+    fatal_if(p.poke_pcs.size() != p.poke_addrs.size() ||
+             p.poke_pcs.size() != p.poke_values.size() ||
+             p.poke_pcs.size() != p.poke_sizes.size(),
+             "FIMController: poke_pcs, poke_addrs, poke_values and "
+             "poke_sizes must have the same length");
+    for (size_t i = 0; i < p.poke_pcs.size(); ++i) {
+        fatal_if(p.poke_sizes[i] < 1 || p.poke_sizes[i] > 8,
+                 "FIMController: poke size %d is not 1..8",
+                 (int)p.poke_sizes[i]);
+        pokes.push_back({p.poke_pcs[i], p.poke_addrs[i], p.poke_values[i],
+                         p.poke_sizes[i]});
+    }
+
     // Initialize permanent fault state
     permanentFaultState.active = false;
     permanentFaultState.isFloat = false;
@@ -260,7 +278,8 @@ FIMController::regProbeListeners()
     // (enabled=False) still need fim_init / fim_exit committedInsts
     // snapshots so the campaign layer can bound random draws.
     // Install whenever at least one anchor address is configured.
-    if (fimInitAddr != 0 || fimExitAddr != 0) {
+    if (fimInitAddr != 0 || fimExitAddr != 0 || exitAtPc != 0 ||
+            !pokes.empty()) {
         listeners.push_back(
             new ProbeListenerArg<FIMController, Addr>(
                 this, "RetiredInstsPC", &FIMController::onInstCommitPC));
@@ -415,6 +434,28 @@ FIMController::onInstCommitPC(const Addr &pc)
         DPRINTF(FIM, "fim_exit observed at numInsts=%lu (pc=0x%016lx)\n",
                 fimExitIcount, pc);
     }
+    for (const Poke &poke : pokes) {
+        if (pc == poke.pc)
+            applyPoke(poke);
+    }
+    if (exitAtPc != 0 && pc == exitAtPc && !exitAtPcDone) {
+        exitAtPcDone = true;
+        inform("FIMController: exit_at_pc 0x%lx committed at numInsts=%lu",
+               pc, now);
+        exitSimLoopNow("fim_exit_at_pc");
+    }
+}
+
+void
+FIMController::applyPoke(const Poke &poke)
+{
+    // Through the CPU's own functional port: the write lands in whichever
+    // cache holds the line (and memory), so no stale copy is left behind.
+    // The address is physical (no translation).
+    ThreadContext *tc = cpu->getContext(0);
+    PortProxy proxy(tc, cpu->system->cacheLineSize());
+    uint64_t le = htole(poke.value);
+    proxy.writeBlob(poke.addr, &le, poke.size);
 }
 
 /* ================================================================
@@ -877,11 +918,11 @@ FIMController::injectCacheFault()
         Addr blkAddr = targetCache->fimGetBlockAddr(targetBlk);
         bool dirtyAtInj = targetBlk->isSet(CacheBlk::DirtyBit);
         targetBlk->data[offset] ^= mask;
-        inform("FIM cache in-place flip blkAddr=0x%llx set=%d way=%d "
-               "offset=%d original=0x%02x mask=0x%02x dirty=%d inst=%lu",
-               (unsigned long long)blkAddr, targetBlk->getSet(),
-               targetBlk->getWay(), offset, original, mask,
-               (int)dirtyAtInj, committedInsts);
+        inform("FIM cache in-place flip blkAddr=%#x set=%d way=%d "
+               "offset=%d original=%#04x mask=%#04x dirty=%d inst=%d",
+               blkAddr, targetBlk->getSet(), targetBlk->getWay(), offset,
+               (unsigned)original, (unsigned)mask, (int)dirtyAtInj,
+               committedInsts);
         injected = true;
         stats.faultsInjected++;
         stats.instrAtInjection = committedInsts;

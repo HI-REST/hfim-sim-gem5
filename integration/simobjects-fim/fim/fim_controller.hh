@@ -117,6 +117,13 @@ class FIMController : public ProbeListenerObject
     uint64_t fimExitIcount;
     static constexpr uint64_t ICOUNT_UNSET = UINT64_MAX;
 
+    /* ---- Run control on committed PCs ---- */
+    const Addr exitAtPc;
+    bool exitAtPcDone;
+    struct Poke { Addr pc; Addr addr; uint64_t value; uint8_t size; };
+    std::vector<Poke> pokes;
+    void applyPoke(const Poke &poke);
+
     /* ---- Runtime state ---- */
     uint64_t committedInsts;
     bool injected;

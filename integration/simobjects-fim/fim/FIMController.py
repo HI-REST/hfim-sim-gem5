@@ -88,6 +88,20 @@ class FIMController(ProbeListenerObject):
     fim_exit_addr = Param.Addr(0,
         "Address of fim_exit symbol; 0 disables the probe")
 
+    # --- Run control on committed PCs (full-system bare-metal images) ---
+    # exit_at_pc: the first commit of this PC ends the simulate() call
+    # with cause "fim_exit_at_pc" (the config script checkpoints there).
+    # poke_*: every commit of poke_pcs[i] writes poke_values[i] (little
+    # endian, poke_sizes[i] bytes) at the PHYSICAL address poke_addrs[i]
+    # through the CPU's functional port, so the caches stay coherent. A loop counter set
+    # this way makes a long loop report after every iteration.
+    exit_at_pc = Param.Addr(0,
+        "Stop simulate() at the first commit of this PC; 0 disables")
+    poke_pcs = VectorParam.Addr([], "PCs whose commit triggers a poke")
+    poke_addrs = VectorParam.Addr([], "Addresses written by each poke")
+    poke_values = VectorParam.UInt64([], "Values written by each poke")
+    poke_sizes = VectorParam.UInt8([], "Bytes written by each poke (1-8)")
+
     # --- DRAM fault parameters ---
     dram_error_model = Param.String("none",
         "DRAM error model: none, single_bit, multi_bit, row, retention")
