@@ -46,7 +46,11 @@ def main():
     if args.fault_type not in ("cache", "register"):
         raise SystemExit("fim_inject_d1: fault type %r is not supported on "
                          "the D1 board (cache, register)" % args.fault_type)
-    if args.checkpoint_dir and args.checkpoint_restore and \
+    # With --checkpoint-symbol the golden's window counts from its
+    # checkpoint: an injection without it would count from reset and land
+    # in the boot, so it refuses instead.
+    if (args.checkpoint_symbol or args.checkpoint_dir) and \
+            args.checkpoint_restore and \
             not checkpoint_present(args.checkpoint_dir):
         raise SystemExit("fim_inject_d1: no checkpoint in %r; the golden "
                          "writes it (--checkpoint-symbol)" % args.checkpoint_dir)
