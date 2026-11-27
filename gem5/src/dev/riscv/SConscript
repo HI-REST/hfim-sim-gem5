@@ -37,11 +37,14 @@ SimObject('Clint.py', sim_objects=['Clint'], tags='riscv isa')
 SimObject('PlicDevice.py', sim_objects=['PlicIntDevice'], tags='riscv isa')
 SimObject('Plic.py', sim_objects=['PlicBase', 'Plic'], tags='riscv isa')
 SimObject('RTC.py', sim_objects=['RiscvRTC'], tags='riscv isa')
+SimObject('AllwinnerD1.py', sim_objects=['AllwinnerD1Platform',
+    'AllwinnerD1RegFile', 'AllwinnerD1Uart'], tags='riscv isa')
 SimObject('RiscvVirtIOMMIO.py', sim_objects=['RiscvMmioVirtIO'],
     tags='riscv isa')
 
 DebugFlag('Clint', tags='riscv isa')
 DebugFlag('Plic', tags='riscv isa')
+DebugFlag('AllwinnerD1', tags='riscv isa')
 DebugFlag('VirtIOMMIO', tags='riscv isa')
 
 Source('pci_host.cc', tags='riscv isa')
@@ -52,4 +55,5 @@ Source('clint.cc', tags='riscv isa')
 Source('plic_device.cc', tags='riscv isa')
 Source('plic.cc', tags='riscv isa')
 Source('rtc.cc', tags='riscv isa')
+Source('allwinner_d1.cc', tags='riscv isa')
 Source('vio_mmio.cc', tags='riscv isa')

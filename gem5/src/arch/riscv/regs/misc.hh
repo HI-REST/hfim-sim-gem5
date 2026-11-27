@@ -201,6 +201,18 @@ enum MiscRegIndex
     // non-maskable-interrupt-pending: NMI version of xIP
     MISCREG_NMIP,
 
+    // XuanTie C906 vendor CSRs (C906 user manual, "machine mode extended
+    // CSRs"). Storage only, see isa.cc: no cache, prefetch or ordering
+    // effect is attached to them.
+    MISCREG_THEAD_MXSTATUS,
+    MISCREG_THEAD_MHCR,
+    MISCREG_THEAD_MCOR,
+    MISCREG_THEAD_MCCR2,
+    MISCREG_THEAD_MHINT,
+    MISCREG_THEAD_MRMR,
+    MISCREG_THEAD_MRVBR,
+    MISCREG_THEAD_MCOUNTERWEN,
+
     // the following MicsRegIndex are RV32 only
     MISCREG_MSTATUSH,
 
@@ -476,7 +488,20 @@ enum CSRIndex
     CSR_TDATA3 = 0x7A3,
     CSR_DCSR = 0x7B0,
     CSR_DPC = 0x7B1,
-    CSR_DSCRATCH = 0x7B2
+    CSR_DSCRATCH = 0x7B2,
+
+    // XuanTie C906 vendor CSRs; sxstatus and shcr are the S-mode views of
+    // mxstatus and mhcr and share their storage
+    CSR_THEAD_MXSTATUS = 0x7C0,
+    CSR_THEAD_MHCR = 0x7C1,
+    CSR_THEAD_MCOR = 0x7C2,
+    CSR_THEAD_MCCR2 = 0x7C3,
+    CSR_THEAD_MHINT = 0x7C5,
+    CSR_THEAD_MRMR = 0x7C6,
+    CSR_THEAD_MRVBR = 0x7C7,
+    CSR_THEAD_MCOUNTERWEN = 0x7C9,
+    CSR_THEAD_SXSTATUS = 0x5C0,
+    CSR_THEAD_SHCR = 0x5C1
 };
 
 struct CSRMetadata
@@ -718,7 +743,18 @@ const std::unordered_map<int, CSRMetadata> CSRData = {
     {CSR_TDATA3, {"tdata3", MISCREG_TDATA3, rvTypeFlags(RV64, RV32)}},
     {CSR_DCSR, {"dcsr", MISCREG_DCSR, rvTypeFlags(RV64, RV32)}},
     {CSR_DPC, {"dpc", MISCREG_DPC, rvTypeFlags(RV64, RV32)}},
-    {CSR_DSCRATCH, {"dscratch", MISCREG_DSCRATCH, rvTypeFlags(RV64, RV32)}}
+    {CSR_DSCRATCH, {"dscratch", MISCREG_DSCRATCH, rvTypeFlags(RV64, RV32)}},
+
+    {CSR_THEAD_MXSTATUS, {"mxstatus", MISCREG_THEAD_MXSTATUS, rvTypeFlags(RV64)}},
+    {CSR_THEAD_MHCR, {"mhcr", MISCREG_THEAD_MHCR, rvTypeFlags(RV64)}},
+    {CSR_THEAD_MCOR, {"mcor", MISCREG_THEAD_MCOR, rvTypeFlags(RV64)}},
+    {CSR_THEAD_MCCR2, {"mccr2", MISCREG_THEAD_MCCR2, rvTypeFlags(RV64)}},
+    {CSR_THEAD_MHINT, {"mhint", MISCREG_THEAD_MHINT, rvTypeFlags(RV64)}},
+    {CSR_THEAD_MRMR, {"mrmr", MISCREG_THEAD_MRMR, rvTypeFlags(RV64)}},
+    {CSR_THEAD_MRVBR, {"mrvbr", MISCREG_THEAD_MRVBR, rvTypeFlags(RV64)}},
+    {CSR_THEAD_MCOUNTERWEN, {"mcounterwen", MISCREG_THEAD_MCOUNTERWEN, rvTypeFlags(RV64)}},
+    {CSR_THEAD_SXSTATUS, {"sxstatus", MISCREG_THEAD_MXSTATUS, rvTypeFlags(RV64)}},
+    {CSR_THEAD_SHCR, {"shcr", MISCREG_THEAD_MHCR, rvTypeFlags(RV64)}}
 };
 
 /**

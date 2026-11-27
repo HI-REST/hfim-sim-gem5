@@ -505,6 +505,137 @@ decode QUADRANT default Unknown::unknown() {
         // custom-0: T-Head XTheadMemIdx and XTheadMemPair, see
         // formats/thead.isa for the semantics and what is not modelled.
         0x02: decode FUNCT3 {
+            // XTheadCmo whole-cache operations and XTheadSync, rs1 = rd = 0.
+            // The cache operations change no architectural state and gem5's
+            // caches are not flushed by them: they are ordered no-ops (see
+            // formats/thead.isa). U-mode raises an illegal instruction, as
+            // the spec says.
+            0x0: decode FUNCT7 {
+                0x00: decode RS2 {
+                    format SystemOp {
+                        0x01: th_dcache_call({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_dcache_call with rs1 or rd not zero",
+                                        machInst);
+                            }
+                            if (xc->readMiscReg(MISCREG_PRV) == PRV_U) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_dcache_call in user mode", machInst);
+                            }
+                        }}, IsNonSpeculative, IsSerializeAfter, No_OpClass);
+                        0x02: th_dcache_iall({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_dcache_iall with rs1 or rd not zero",
+                                        machInst);
+                            }
+                            if (xc->readMiscReg(MISCREG_PRV) == PRV_U) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_dcache_iall in user mode", machInst);
+                            }
+                        }}, IsNonSpeculative, IsSerializeAfter, No_OpClass);
+                        0x03: th_dcache_ciall({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_dcache_ciall with rs1 or rd not zero",
+                                        machInst);
+                            }
+                            if (xc->readMiscReg(MISCREG_PRV) == PRV_U) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_dcache_ciall in user mode", machInst);
+                            }
+                        }}, IsNonSpeculative, IsSerializeAfter, No_OpClass);
+                        0x10: th_icache_iall({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_icache_iall with rs1 or rd not zero",
+                                        machInst);
+                            }
+                            if (xc->readMiscReg(MISCREG_PRV) == PRV_U) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_icache_iall in user mode", machInst);
+                            }
+                        }}, IsNonSpeculative, IsSerializeAfter, No_OpClass);
+                        0x11: th_icache_ialls({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_icache_ialls with rs1 or rd not zero",
+                                        machInst);
+                            }
+                            if (xc->readMiscReg(MISCREG_PRV) == PRV_U) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_icache_ialls in user mode", machInst);
+                            }
+                        }}, IsNonSpeculative, IsSerializeAfter, No_OpClass);
+                        0x15: th_l2cache_call({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_l2cache_call with rs1 or rd not zero",
+                                        machInst);
+                            }
+                            if (xc->readMiscReg(MISCREG_PRV) == PRV_U) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_l2cache_call in user mode", machInst);
+                            }
+                        }}, IsNonSpeculative, IsSerializeAfter, No_OpClass);
+                        0x16: th_l2cache_iall({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_l2cache_iall with rs1 or rd not zero",
+                                        machInst);
+                            }
+                            if (xc->readMiscReg(MISCREG_PRV) == PRV_U) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_l2cache_iall in user mode", machInst);
+                            }
+                        }}, IsNonSpeculative, IsSerializeAfter, No_OpClass);
+                        0x17: th_l2cache_ciall({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_l2cache_ciall with rs1 or rd not zero",
+                                        machInst);
+                            }
+                            if (xc->readMiscReg(MISCREG_PRV) == PRV_U) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_l2cache_ciall in user mode", machInst);
+                            }
+                        }}, IsNonSpeculative, IsSerializeAfter, No_OpClass);
+                        0x18: th_sync({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_sync with rs1 or rd not zero",
+                                        machInst);
+                            }
+                        }}, IsReadBarrier, IsWriteBarrier, IsNonSpeculative,
+                            IsSerializeAfter, No_OpClass);
+                        0x19: th_sync_s({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_sync_s with rs1 or rd not zero",
+                                        machInst);
+                            }
+                        }}, IsReadBarrier, IsWriteBarrier, IsNonSpeculative,
+                            IsSerializeAfter, No_OpClass);
+                        0x1a: th_sync_i({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_sync_i with rs1 or rd not zero",
+                                        machInst);
+                            }
+                        }}, IsReadBarrier, IsWriteBarrier, IsNonSpeculative,
+                            IsSerializeAfter, No_OpClass);
+                        0x1b: th_sync_is({{
+                            if (RS1 != 0 || RD != 0) {
+                                return std::make_shared<IllegalInstFault>(
+                                        "th_sync_is with rs1 or rd not zero",
+                                        machInst);
+                            }
+                        }}, IsReadBarrier, IsWriteBarrier, IsNonSpeculative,
+                            IsSerializeAfter, No_OpClass);
+                    }
+                }
+            }
             0x4: decode THFUNCT5 {
                 0x00: TheadLoadIdx::th_lrb({{
                     Rd_sd = Mem_sb;
