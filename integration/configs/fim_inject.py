@@ -126,6 +126,8 @@ def parse_args():
     parser.add_argument("--cache-way", type=int, default=-1,
                         help="Target cache way index (-1 = random; "
                              "FIMController Param fields)")
+    parser.add_argument("--cache-byte", type=int, default=-1,
+                        help="Target byte within the line (-1 = random)")
 
     return parser.parse_args()
 
@@ -192,6 +194,7 @@ def main():
         fault_type=args.fault_type,
         cache_set=args.cache_set,
         cache_way=args.cache_way,
+        cache_byte=args.cache_byte,
         target_name=args.fault_target,
         fault_mask=args.fault_mask,
         fault_model=args.fault_model,

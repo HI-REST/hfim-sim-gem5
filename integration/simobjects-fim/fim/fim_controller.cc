@@ -824,6 +824,13 @@ FIMController::injectCacheFault()
     // Access cache tags via getTags() (requires BaseCache patch,
     // see fim_cache_access.hh for details)
     BaseTags *cacheTags = targetCache->getTags();
+    unsigned blkSize = targetCache->getBlockSize();
+
+    // Whatever is left to draw (the line, the byte) comes from a stream
+    // seeded per injection, as the memory fallback's is: random_mt starts
+    // from the same seed in every gem5 process, so without this every
+    // injection of a campaign picked the same few cells.
+    random_mt.init(static_cast<uint32_t>(injectAtInstruction));
 
     CacheBlk *targetBlk = nullptr;
     if (cacheAddr != 0) {
@@ -837,18 +844,37 @@ FIMController::injectCacheFault()
         }
     } else if (cacheSet >= 0 && cacheWay >= 0) {
         // phase-1.1 A1.1.4: explicit slot. The Python side validated the
-        // range against the cache geometry; here we only refuse a slot
-        // that holds no valid line (nothing to flip, no report written,
-        // the campaign row becomes an infrastructure failure rather than
-        // a fake masked).
+        // range against the cache geometry; a slot out of range writes no
+        // report, so the row is an infrastructure failure.
         auto *entry = cacheTags->findBlockBySetAndWay(cacheSet, cacheWay);
         targetBlk = static_cast<CacheBlk *>(entry);
-        if (targetBlk == nullptr || !targetBlk->isValid()) {
+        if (targetBlk == nullptr) {
             warn("FIMController: requested cache slot set=%d way=%d is "
-                 "%s at instruction %lu; injection NOT performed.",
-                 cacheSet, cacheWay,
-                 targetBlk == nullptr ? "out of range" : "not valid",
-                 committedInsts);
+                 "out of range at instruction %lu; injection NOT performed.",
+                 cacheSet, cacheWay, committedInsts);
+            return;
+        }
+        if (!targetBlk->isValid()) {
+            // The upset hits a line that holds nothing: its valid bit is
+            // clear, nothing reads the cell, and the next fill overwrites
+            // it. The fault happened and has no effect, so it is reported
+            // and the run is classified by its output.
+            int offset = (cacheByte >= 0 && (unsigned)cacheByte < blkSize)
+                ? cacheByte : random_mt.random<int>(0, blkSize - 1);
+            uint8_t original = targetBlk->data ? targetBlk->data[offset] : 0;
+            uint8_t faulty = applyFaultModelByte(
+                original, static_cast<uint8_t>(faultMask & 0xFF));
+            inform("FIM cache flip in an invalid line set=%d way=%d "
+                   "offset=%d inst=%d", cacheSet, cacheWay, offset,
+                   committedInsts);
+            injected = true;
+            stats.faultsInjected++;
+            stats.instrAtInjection = committedInsts;
+            stats.tickAtInjection = curTick();
+            writeReport("cache[set=" + std::to_string(cacheSet) +
+                        ",way=" + std::to_string(cacheWay) +
+                        ",off=" + std::to_string(offset) + ",invalid]",
+                        original, faulty);
             return;
         }
     } else {
@@ -876,7 +902,6 @@ FIMController::injectCacheFault()
     }
 
     // Byte offset within the block: the one asked for, else random
-    unsigned blkSize = targetCache->getBlockSize();
     int offset = (cacheByte >= 0 && (unsigned)cacheByte < blkSize)
         ? cacheByte : random_mt.random<int>(0, blkSize - 1);
 

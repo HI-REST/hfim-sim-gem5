@@ -3,7 +3,7 @@ name: hfim-sim-gem5
 description: >-
   gem5 23.0 (the nv-gem5 fork with NVMain) and HFIM's fault injectors, with
   the classic and the Ruby memory systems; runs gem5-se benchmarks.
-version: 23.0.4            # nv-gem5 v23.0 fork + FIM injector; bump major when the
+version: 23.0.5            # nv-gem5 v23.0 fork + FIM injector; bump major when the
                            # injector contract (report shape, params) changes
                            # 23.0.2: the Ruby route reads a physical address
                            # (was passing a virtual one) and walks past
@@ -25,6 +25,14 @@ version: 23.0.4            # nv-gem5 v23.0 fork + FIM injector; bump major when 
                            # and reaches memory on a dirty writeback. Cache
                            # results without ECC differ from 23.0.3, whose
                            # shadow map lost both.
+                           # 23.0.5: a cache fault takes its cell from the
+                           # campaign (--cache-set/--cache-way/--cache-byte)
+                           # and a cell in an invalid line is a fault with no
+                           # effect, reported. What gem5 still draws comes
+                           # from a stream seeded per injection: before, every
+                           # process drew from the same seed and a campaign
+                           # hit a handful of cells. Cache results of earlier
+                           # versions are not comparable.
 core: ">=1.1,<2"           # hfim-core versions this simulator is built against
 backends: [gem5, gem5-ruby]
 sdk:
@@ -44,7 +52,7 @@ configs:                   # gem5 config scripts, relative to this repo
   inject_d1: integration/configs/fim_inject_d1.py
 runtime:
   docker:
-    image: hfim-sim-gem5:23.0.4
+    image: hfim-sim-gem5:23.0.5
     binary:
       gem5: /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt
       gem5-ruby: /opt/hfim-sim-gem5/gem5/build/RISCV_MESI_Two_Level/gem5.opt
