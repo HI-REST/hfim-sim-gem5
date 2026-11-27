@@ -34,6 +34,7 @@
 // Include the type formats
 ##include "standard.isa"
 ##include "mem.isa"
+##include "thead.isa"
 ##include "fp.isa"
 ##include "amo.isa"
 ##include "bs.isa"

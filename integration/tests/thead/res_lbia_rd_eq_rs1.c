@@ -1,0 +1,11 @@
+#include <stdio.h>
+#include <signal.h>
+#include <stdlib.h>
+static unsigned long long buf[8] = {1,2,3,4,5,6,7,8};
+int main(void) {
+    printf("start lbia_rd_eq_rs1\n"); fflush(stdout);
+    register unsigned long long *a0 __asm__("a0") = buf;
+    __asm__ volatile(".word 0x1815450b" : "+r"(a0) :: "a1","a2","a3","memory");
+    printf("EXECUTED lbia_rd_eq_rs1 (not illegal)\n");
+    return 0;
+}

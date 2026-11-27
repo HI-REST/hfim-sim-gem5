@@ -1,0 +1,476 @@
+// -*- mode:c++ -*-
+
+// T-Head vendor extensions XTheadMemIdx and XTheadMemPair, as specified in
+// https://github.com/T-head-Semi/thead-extension-spec (xtheadmemidx.adoc,
+// xtheadmempair.adoc). Both live in the custom-0 major opcode (0x0b) with
+// funct3 4 (load) or 5 (store) and the operation in bits 31:27.
+//
+// The XuanTie C906 implements them, and the Xuantie newlib memcmp/memcpy
+// use them, so a C906 image built with -march=..._xtheadc runs them.
+//
+// Semantics follow the spec's Sail and QEMU's trans_xthead.c.inc:
+//  * the reserved encodings (rd == rs1 for the increment forms; any two of
+//    rd1, rd2, rs1 equal for the pair loads) raise an illegal instruction,
+//    as QEMU does;
+//  * the increment forms add sign_extend(imm5) << imm2 to rs1 after (ia)
+//    or before (ib) computing the address, and write rs1 back. A load
+//    writes rd and rs1 in completeAcc. A store is a macro-op of two
+//    micro-ops, the store and then rs1 += offset, as ARM does its
+//    post-indexed stores: a store has no completeAcc that every CPU model
+//    runs before younger instructions read rs1 (O3 wakes them at execute,
+//    completeAcc comes after commit), and writing rs1 in initiateAcc is
+//    seen by older ALU instructions on MinorCPU, which issues memory
+//    instructions before those have read their sources;
+//  * a pair access is one 2*size request in gem5 (QEMU issues two); the
+//    alignment check uses the element size, so it raises what two
+//    separate loads or stores of that size would.
+// The mxstatus.THEADISAEE gate is not modelled: like QEMU's c906 CPUs,
+// the instructions decode in every state.
+
+let {{
+def theadMemBase(name, Name, kind, offset_code, ea_code, memacc_code,
+        mem_flags, inst_flags, tmpl_prefix=''):
+    base = 'Load' if kind == 'load' else 'Store'
+    return LoadStoreBase(name, Name, offset_code, ea_code, memacc_code,
+        mem_flags, inst_flags, base, exec_template_base=tmpl_prefix + base)
+
+theadIncReserved = '''
+    if (RD == RS1) {
+        return std::make_shared<IllegalInstFault>(
+                "reserved T-Head encoding: rd == rs1", machInst);
+    }
+'''
+
+theadPairReserved = '''
+    if (RS1 == RD || RS1 == RS2 || RD == RS2) {
+        return std::make_shared<IllegalInstFault>(
+                "reserved T-Head encoding: rd1, rd2 and rs1 not distinct",
+                machInst);
+    }
+'''
+
+theadIncOffset = 'offset = sext<5>(THIMM5) << THIMM2;'
+theadIncUpdate = '\nRs1 = rvZext(Rs1 + offset);'
+
+def theadIncEa(mode):
+    if mode == 'ia':
+        return 'EA = rvZext(Rs1);'
+    if mode == 'ib':
+        return 'EA = rvZext(Rs1 + offset);'
+    raise Exception('T-Head increment mode must be ia or ib, not %s' % mode)
+
+def theadIdxEa(zext_index):
+    index = '(uint64_t)Rs2_uw' if zext_index else 'Rs2'
+    return 'EA = rvZext(Rs1 + (%s << THIMM2));' % index
+}};
+
+// th.l{b,h,w,d}{,u}{ia,ib}: load, then (ia) or first (ib) bump rs1.
+def format TheadLoadInc(memacc_code, mode, mem_flags=[], inst_flags=[]) {{
+    (header_output, decoder_output, decode_block, exec_output) = \
+        theadMemBase(name, Name, 'load', theadIncOffset,
+            theadIncReserved + theadIncEa(mode),
+            memacc_code + theadIncUpdate, mem_flags, inst_flags)
+}};
+
+// th.s{b,h,w,d}{ia,ib}: store rd, then (ia) or first (ib) bump rs1.
+def format TheadStoreInc(memacc_code, mode, mem_flags=[], inst_flags=[]) {{
+    macro_iop = InstObjParams(name, Name, 'TheadIncStoreMacro', '', [])
+    header_output = TheadIncStoreDeclare.subst(macro_iop)
+    decoder_output = TheadIncStoreMacroConstructor.subst(macro_iop)
+    decode_block = BasicDecode.subst(macro_iop)
+
+    st_iop = InstObjParams(name, Name, 'TheadStoreMicro',
+        {'ea_code': theadIncEa(mode), 'memacc_code': memacc_code,
+         'offset_code': theadIncOffset}, makeList(inst_flags))
+    mem_flags = makeList(mem_flags)
+    if mem_flags:
+        st_iop.constructor += '\n\tmemAccessFlags = ' + \
+            '|'.join(['Request::%s' % f for f in mem_flags]) + ';'
+    header_output += TheadIncStoreMicroDeclare.subst(st_iop)
+    decoder_output += TheadIncStoreMicroConstructor.subst(st_iop)
+    exec_output = TheadIncStoreMicroExecute.subst(st_iop) + \
+        TheadIncStoreMicroInitiateAcc.subst(st_iop) + \
+        TheadIncStoreMicroCompleteAcc.subst(st_iop)
+
+    inc_iop = InstObjParams(name, Name, 'TheadIncMicro',
+        {'code': theadIncUpdate, 'offset_code': theadIncOffset}, [])
+    header_output += TheadIncAddDeclare.subst(inc_iop)
+    decoder_output += TheadIncAddConstructor.subst(inc_iop)
+    exec_output += TheadIncAddExecute.subst(inc_iop)
+}};
+
+// th.lr*, th.lur*: load from rs1 + (rs2 << imm2); the ur forms take
+// zero_extend(rs2[31:0]) as the index.
+def format TheadLoadIdx(memacc_code, zext_index, mem_flags=[],
+        inst_flags=[]) {{
+    (header_output, decoder_output, decode_block, exec_output) = \
+        theadMemBase(name, Name, 'load', '',
+            theadIdxEa(zext_index == 'u'), memacc_code, mem_flags,
+            inst_flags)
+}};
+
+// th.sr*, th.sur*: store rd to rs1 + (rs2 << imm2).
+def format TheadStoreIdx(memacc_code, zext_index, mem_flags=[],
+        inst_flags=[]) {{
+    (header_output, decoder_output, decode_block, exec_output) = \
+        theadMemBase(name, Name, 'store', '',
+            theadIdxEa(zext_index == 'u'), memacc_code, mem_flags,
+            inst_flags)
+}};
+
+// th.ldd/lwd/lwud: two values from rs1 + (zero_extend(imm2) << shift)
+// into rd1 (bits 11:7) and rd2 (bits 24:20).
+def format TheadLoadPair(memacc_code, shift, mem_flags=[], inst_flags=[]) {{
+    (header_output, decoder_output, decode_block, exec_output) = \
+        theadMemBase(name, Name, 'load',
+            'offset = THIMM2 << %s;' % shift,
+            theadPairReserved + 'EA = rvZext(Rs1 + offset);',
+            memacc_code, mem_flags, inst_flags, tmpl_prefix='TheadPair')
+}};
+
+// th.sdd/swd: rd1 (bits 11:7) and rd2 (bits 24:20) to
+// rs1 + (zero_extend(imm2) << shift).
+def format TheadStorePair(memacc_code, shift, mem_flags=[], inst_flags=[]) {{
+    (header_output, decoder_output, decode_block, exec_output) = \
+        theadMemBase(name, Name, 'store',
+            'offset = THIMM2 << %s;' % shift,
+            'EA = rvZext(Rs1 + offset);',
+            memacc_code, mem_flags, inst_flags, tmpl_prefix='TheadPair')
+}};
+
+// The pair templates are the Load/Store templates of mem.isa with the
+// alignment check on one element (sizeof(Mem[0])), not on the pair.
+
+def template TheadPairLoadExecute {{
+    Fault
+    %(class_name)s::execute(
+        ExecContext *xc, trace::InstRecord *traceData) const
+    {
+        Addr EA;
+
+        %(op_decl)s;
+        %(op_rd)s;
+        %(ea_code)s;
+
+        if (!alignmentOk(xc, EA, sizeof(Mem[0]))) {
+            return std::make_shared<AddressFault>(EA, LOAD_ADDR_MISALIGNED);
+        }
+        {
+            Fault fault =
+                readMemAtomicLE(xc, traceData, EA, Mem, memAccessFlags);
+            if (fault != NoFault)
+                return fault;
+        }
+
+        %(memacc_code)s;
+
+        %(op_wb)s;
+
+        return NoFault;
+    }
+}};
+
+def template TheadPairLoadInitiateAcc {{
+    Fault
+    %(class_name)s::initiateAcc(ExecContext *xc,
+        trace::InstRecord *traceData) const
+    {
+        Addr EA;
+
+        %(op_src_decl)s;
+        %(op_rd)s;
+        %(ea_code)s;
+
+        if (!alignmentOk(xc, EA, sizeof(Mem[0]))) {
+            return std::make_shared<AddressFault>(EA, LOAD_ADDR_MISALIGNED);
+        }
+        return initiateMemRead(xc, traceData, EA, Mem, memAccessFlags);
+    }
+}};
+
+def template TheadPairLoadCompleteAcc {{
+    Fault
+    %(class_name)s::completeAcc(PacketPtr pkt, ExecContext *xc,
+        trace::InstRecord *traceData) const
+    {
+        %(op_decl)s;
+        %(op_rd)s;
+
+        getMemLE(pkt, Mem, traceData);
+
+        %(memacc_code)s;
+        %(op_wb)s;
+
+        return NoFault;
+    }
+}};
+
+def template TheadPairStoreExecute {{
+    Fault
+    %(class_name)s::execute(ExecContext *xc,
+        trace::InstRecord *traceData) const
+    {
+        Addr EA;
+
+        %(op_decl)s;
+        %(op_rd)s;
+        %(ea_code)s;
+
+        %(memacc_code)s;
+
+        if (!alignmentOk(xc, EA, sizeof(Mem[0]))) {
+            return std::make_shared<AddressFault>(EA, STORE_ADDR_MISALIGNED);
+        }
+        {
+            Fault fault =
+                writeMemAtomicLE(xc, traceData, Mem, EA, memAccessFlags,
+                        nullptr);
+            if (fault != NoFault)
+                return fault;
+        }
+
+        %(postacc_code)s;
+        %(op_wb)s;
+
+        return NoFault;
+    }
+}};
+
+def template TheadPairStoreInitiateAcc {{
+    Fault
+    %(class_name)s::initiateAcc(ExecContext *xc,
+        trace::InstRecord *traceData) const
+    {
+        Addr EA;
+
+        %(op_decl)s;
+        %(op_rd)s;
+        %(ea_code)s;
+
+        %(memacc_code)s;
+
+        if (!alignmentOk(xc, EA, sizeof(Mem[0]))) {
+            return std::make_shared<AddressFault>(EA, STORE_ADDR_MISALIGNED);
+        }
+        {
+            Fault fault = writeMemTimingLE(xc, traceData, Mem, EA,
+                memAccessFlags, nullptr);
+            if (fault != NoFault)
+                return fault;
+        }
+
+        %(op_wb)s;
+
+        return NoFault;
+    }
+}};
+
+def template TheadPairStoreCompleteAcc {{
+    Fault
+    %(class_name)s::completeAcc(PacketPtr pkt, ExecContext *xc,
+        trace::InstRecord *traceData) const
+    {
+        return NoFault;
+    }
+}};
+
+// Increment stores as a macro-op: <name>Store (the store, no register
+// written) then <name>Inc (rs1 += offset). The store is IsDelayedCommit so
+// nothing can be taken between the two; a fault in the store leaves rs1
+// untouched, as the spec's exceptions require.
+
+output header {{
+    class TheadIncStoreMacro : public RiscvMacroInst
+    {
+      protected:
+        using RiscvMacroInst::RiscvMacroInst;
+
+        std::string
+        generateDisassembly(Addr pc,
+                const loader::SymbolTable *symtab) const override
+        {
+            std::stringstream ss;
+            ss << mnemonic << " x" << bits(machInst, 11, 7) << ", (x"
+               << bits(machInst, 19, 15) << "), "
+               << (int64_t)sext<5>(bits(machInst, 24, 20)) << ", "
+               << bits(machInst, 26, 25);
+            return ss.str();
+        }
+    };
+
+    class TheadStoreMicro : public RiscvMicroInst
+    {
+      protected:
+        Request::Flags memAccessFlags;
+        int64_t offset = 0;
+        using RiscvMicroInst::RiscvMicroInst;
+
+        std::string
+        generateDisassembly(Addr pc,
+                const loader::SymbolTable *symtab) const override
+        {
+            std::stringstream ss;
+            ss << mnemonic << "_store x" << bits(machInst, 11, 7) << ", (x"
+               << bits(machInst, 19, 15) << ")";
+            return ss.str();
+        }
+    };
+
+    class TheadIncMicro : public RiscvMicroInst
+    {
+      protected:
+        int64_t offset = 0;
+        using RiscvMicroInst::RiscvMicroInst;
+
+        std::string
+        generateDisassembly(Addr pc,
+                const loader::SymbolTable *symtab) const override
+        {
+            std::stringstream ss;
+            ss << mnemonic << "_inc x" << bits(machInst, 19, 15) << ", "
+               << offset;
+            return ss.str();
+        }
+    };
+}};
+
+def template TheadIncStoreDeclare {{
+    class %(class_name)s : public %(base_class)s
+    {
+      public:
+        %(class_name)s(ExtMachInst machInst);
+
+      protected:
+        class %(class_name)sStore;
+        class %(class_name)sInc;
+    };
+}};
+
+def template TheadIncStoreMacroConstructor {{
+    %(class_name)s::%(class_name)s(ExtMachInst machInst)
+            : %(base_class)s("%(mnemonic)s", machInst, %(op_class)s)
+    {
+        %(constructor)s;
+
+        StaticInstPtr store = new %(class_name)sStore(machInst);
+        StaticInstPtr inc = new %(class_name)sInc(machInst);
+        store->setFlag(IsFirstMicroop);
+        store->setFlag(IsDelayedCommit);
+        inc->setFlag(IsLastMicroop);
+        microops = {store, inc};
+    }
+}};
+
+def template TheadIncStoreMicroDeclare {{
+    class %(class_name)s::%(class_name)sStore : public %(base_class)s
+    {
+      private:
+        %(reg_idx_arr_decl)s;
+
+      public:
+        %(class_name)sStore(ExtMachInst machInst);
+
+        Fault execute(ExecContext *, trace::InstRecord *) const override;
+        Fault initiateAcc(ExecContext *, trace::InstRecord *) const override;
+        Fault completeAcc(PacketPtr, ExecContext *,
+                          trace::InstRecord *) const override;
+    };
+}};
+
+def template TheadIncStoreMicroConstructor {{
+    %(class_name)s::%(class_name)sStore::%(class_name)sStore(
+        ExtMachInst machInst)
+            : %(base_class)s("%(mnemonic)s", machInst, %(op_class)s)
+    {
+        %(set_reg_idx_arr)s;
+        %(constructor)s;
+        %(offset_code)s;
+    }
+}};
+
+def template TheadIncStoreMicroExecute {{
+    Fault
+    %(class_name)s::%(class_name)sStore::execute(ExecContext *xc,
+        trace::InstRecord *traceData) const
+    {
+        Addr EA;
+
+        %(op_decl)s;
+        %(op_rd)s;
+        %(ea_code)s;
+
+        %(memacc_code)s;
+
+        if (!alignmentOk(xc, EA, sizeof(Mem))) {
+            return std::make_shared<AddressFault>(EA, STORE_ADDR_MISALIGNED);
+        }
+        return writeMemAtomicLE(xc, traceData, Mem, EA, memAccessFlags,
+                nullptr);
+    }
+}};
+
+def template TheadIncStoreMicroInitiateAcc {{
+    Fault
+    %(class_name)s::%(class_name)sStore::initiateAcc(ExecContext *xc,
+        trace::InstRecord *traceData) const
+    {
+        Addr EA;
+
+        %(op_decl)s;
+        %(op_rd)s;
+        %(ea_code)s;
+
+        %(memacc_code)s;
+
+        if (!alignmentOk(xc, EA, sizeof(Mem))) {
+            return std::make_shared<AddressFault>(EA, STORE_ADDR_MISALIGNED);
+        }
+        return writeMemTimingLE(xc, traceData, Mem, EA, memAccessFlags,
+                nullptr);
+    }
+}};
+
+def template TheadIncStoreMicroCompleteAcc {{
+    Fault
+    %(class_name)s::%(class_name)sStore::completeAcc(PacketPtr pkt,
+        ExecContext *xc, trace::InstRecord *traceData) const
+    {
+        return NoFault;
+    }
+}};
+
+def template TheadIncAddDeclare {{
+    class %(class_name)s::%(class_name)sInc : public %(base_class)s
+    {
+      private:
+        %(reg_idx_arr_decl)s;
+
+      public:
+        %(class_name)sInc(ExtMachInst machInst);
+
+        Fault execute(ExecContext *, trace::InstRecord *) const override;
+    };
+}};
+
+def template TheadIncAddConstructor {{
+    %(class_name)s::%(class_name)sInc::%(class_name)sInc(ExtMachInst machInst)
+            : %(base_class)s("%(mnemonic)s", machInst, %(op_class)s)
+    {
+        %(set_reg_idx_arr)s;
+        %(constructor)s;
+        %(offset_code)s;
+    }
+}};
+
+def template TheadIncAddExecute {{
+    Fault
+    %(class_name)s::%(class_name)sInc::execute(ExecContext *xc,
+        trace::InstRecord *traceData) const
+    {
+        %(op_decl)s;
+        %(op_rd)s;
+        %(code)s;
+        %(op_wb)s;
+        return NoFault;
+    }
+}};

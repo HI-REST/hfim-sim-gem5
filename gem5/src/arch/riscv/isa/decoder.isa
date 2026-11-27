@@ -502,6 +502,192 @@ decode QUADRANT default Unknown::unknown() {
             }
         }
 
+        // custom-0: T-Head XTheadMemIdx and XTheadMemPair, see
+        // formats/thead.isa for the semantics and what is not modelled.
+        0x02: decode FUNCT3 {
+            0x4: decode THFUNCT5 {
+                0x00: TheadLoadIdx::th_lrb({{
+                    Rd_sd = Mem_sb;
+                }}, 's');
+                0x01: TheadLoadInc::th_lbib({{
+                    Rd_sd = Mem_sb;
+                }}, 'ib');
+                0x02: TheadLoadIdx::th_lurb({{
+                    Rd_sd = Mem_sb;
+                }}, 'u');
+                0x03: TheadLoadInc::th_lbia({{
+                    Rd_sd = Mem_sb;
+                }}, 'ia');
+                0x04: TheadLoadIdx::th_lrh({{
+                    Rd_sd = Mem_sh;
+                }}, 's');
+                0x05: TheadLoadInc::th_lhib({{
+                    Rd_sd = Mem_sh;
+                }}, 'ib');
+                0x06: TheadLoadIdx::th_lurh({{
+                    Rd_sd = Mem_sh;
+                }}, 'u');
+                0x07: TheadLoadInc::th_lhia({{
+                    Rd_sd = Mem_sh;
+                }}, 'ia');
+                0x08: TheadLoadIdx::th_lrw({{
+                    Rd_sd = Mem_sw;
+                }}, 's');
+                0x09: TheadLoadInc::th_lwib({{
+                    Rd_sd = Mem_sw;
+                }}, 'ib');
+                0x0a: TheadLoadIdx::th_lurw({{
+                    Rd_sd = Mem_sw;
+                }}, 'u');
+                0x0b: TheadLoadInc::th_lwia({{
+                    Rd_sd = Mem_sw;
+                }}, 'ia');
+                0x0c: decode RVTYPE {
+                    0x1: TheadLoadIdx::th_lrd({{
+                        Rd_sd = Mem_sd;
+                    }}, 's');
+                }
+                0x0d: decode RVTYPE {
+                    0x1: TheadLoadInc::th_ldib({{
+                        Rd_sd = Mem_sd;
+                    }}, 'ib');
+                }
+                0x0e: decode RVTYPE {
+                    0x1: TheadLoadIdx::th_lurd({{
+                        Rd_sd = Mem_sd;
+                    }}, 'u');
+                }
+                0x0f: decode RVTYPE {
+                    0x1: TheadLoadInc::th_ldia({{
+                        Rd_sd = Mem_sd;
+                    }}, 'ia');
+                }
+                0x10: TheadLoadIdx::th_lrbu({{
+                    Rd = Mem_ub;
+                }}, 's');
+                0x11: TheadLoadInc::th_lbuib({{
+                    Rd = Mem_ub;
+                }}, 'ib');
+                0x12: TheadLoadIdx::th_lurbu({{
+                    Rd = Mem_ub;
+                }}, 'u');
+                0x13: TheadLoadInc::th_lbuia({{
+                    Rd = Mem_ub;
+                }}, 'ia');
+                0x14: TheadLoadIdx::th_lrhu({{
+                    Rd = Mem_uh;
+                }}, 's');
+                0x15: TheadLoadInc::th_lhuib({{
+                    Rd = Mem_uh;
+                }}, 'ib');
+                0x16: TheadLoadIdx::th_lurhu({{
+                    Rd = Mem_uh;
+                }}, 'u');
+                0x17: TheadLoadInc::th_lhuia({{
+                    Rd = Mem_uh;
+                }}, 'ia');
+                0x18: decode RVTYPE {
+                    0x1: TheadLoadIdx::th_lrwu({{
+                        Rd = Mem_uw;
+                    }}, 's');
+                }
+                0x19: decode RVTYPE {
+                    0x1: TheadLoadInc::th_lwuib({{
+                        Rd = Mem_uw;
+                    }}, 'ib');
+                }
+                0x1a: decode RVTYPE {
+                    0x1: TheadLoadIdx::th_lurwu({{
+                        Rd = Mem_uw;
+                    }}, 'u');
+                }
+                0x1b: decode RVTYPE {
+                    0x1: TheadLoadInc::th_lwuia({{
+                        Rd = Mem_uw;
+                    }}, 'ia');
+                }
+                0x1c: TheadLoadPair::th_lwd({{
+                    Rd_sd = (int32_t)Mem_tuw[0]; Rd2_sd = (int32_t)Mem_tuw[1];
+                }}, 3);
+                0x1e: decode RVTYPE {
+                    0x1: TheadLoadPair::th_lwud({{
+                        Rd = Mem_tuw[0]; Rd2 = Mem_tuw[1];
+                    }}, 3);
+                }
+                0x1f: decode RVTYPE {
+                    0x1: TheadLoadPair::th_ldd({{
+                        Rd = Mem_tud[0]; Rd2 = Mem_tud[1];
+                    }}, 4);
+                }
+            }
+            0x5: decode THFUNCT5 {
+                0x00: TheadStoreIdx::th_srb({{
+                    Mem_ub = Rd_ub;
+                }}, 's');
+                0x01: TheadStoreInc::th_sbib({{
+                    Mem_ub = Rd_ub;
+                }}, 'ib');
+                0x02: TheadStoreIdx::th_surb({{
+                    Mem_ub = Rd_ub;
+                }}, 'u');
+                0x03: TheadStoreInc::th_sbia({{
+                    Mem_ub = Rd_ub;
+                }}, 'ia');
+                0x04: TheadStoreIdx::th_srh({{
+                    Mem_uh = Rd_uh;
+                }}, 's');
+                0x05: TheadStoreInc::th_shib({{
+                    Mem_uh = Rd_uh;
+                }}, 'ib');
+                0x06: TheadStoreIdx::th_surh({{
+                    Mem_uh = Rd_uh;
+                }}, 'u');
+                0x07: TheadStoreInc::th_shia({{
+                    Mem_uh = Rd_uh;
+                }}, 'ia');
+                0x08: TheadStoreIdx::th_srw({{
+                    Mem_uw = Rd_uw;
+                }}, 's');
+                0x09: TheadStoreInc::th_swib({{
+                    Mem_uw = Rd_uw;
+                }}, 'ib');
+                0x0a: TheadStoreIdx::th_surw({{
+                    Mem_uw = Rd_uw;
+                }}, 'u');
+                0x0b: TheadStoreInc::th_swia({{
+                    Mem_uw = Rd_uw;
+                }}, 'ia');
+                0x0c: decode RVTYPE {
+                    0x1: TheadStoreIdx::th_srd({{
+                        Mem_ud = Rd;
+                    }}, 's');
+                }
+                0x0d: decode RVTYPE {
+                    0x1: TheadStoreInc::th_sdib({{
+                        Mem_ud = Rd;
+                    }}, 'ib');
+                }
+                0x0e: decode RVTYPE {
+                    0x1: TheadStoreIdx::th_surd({{
+                        Mem_ud = Rd;
+                    }}, 'u');
+                }
+                0x0f: decode RVTYPE {
+                    0x1: TheadStoreInc::th_sdia({{
+                        Mem_ud = Rd;
+                    }}, 'ia');
+                }
+                0x1c: TheadStorePair::th_swd({{
+                    Mem_tuw[0] = Rd_uw; Mem_tuw[1] = Rs2_uw;
+                }}, 3);
+                0x1f: decode RVTYPE {
+                    0x1: TheadStorePair::th_sdd({{
+                        Mem_tud[0] = Rd; Mem_tud[1] = Rs2;
+                    }}, 4);
+                }
+            }
+        }
+
         0x03: decode FUNCT3 {
             format FenceOp {
                 0x0: fence({{
