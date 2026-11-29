@@ -114,6 +114,9 @@ class FIMController(ProbeListenerObject):
         "Row size in bytes for row hammer model")
     dram_ecc_enabled = Param.Bool(False,
         "Enable ECC simulation (SECDED: corrects 1-bit, detects 2-bit)")
+    dram_seed = Param.UInt64(0,
+        "Seed of the DRAM injector's draws (address, bits); the campaign "
+        "derives it per injection. 0 = seed from inject_at_instruction")
 
     # --- Cache ECC (phase-13) ---
     # Mirrors the DRAM ECC oracle onto the cache injection path. Default

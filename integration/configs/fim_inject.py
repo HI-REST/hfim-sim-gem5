@@ -80,6 +80,9 @@ def parse_args():
                              "(phase-4d.2: required when --dram-error-model=row)")
     parser.add_argument("--dram-ecc", action="store_true",
                         help="Enable ECC simulation (SECDED)")
+    parser.add_argument("--dram-seed", type=int, default=0,
+                        help="Seed of the DRAM injector's draws (address, "
+                             "bits); 0 = seed from --inject-at-instr")
     # Phase-13: cache ECC. Default off so ECC-off cmdlines stay
     # bit-identical to pre-phase-13 runs (matters for diagnosing
     # vendor-rebuild churn).
@@ -171,9 +174,11 @@ def main():
                else args.fault_target)
         level = src[len("ecc_parity_"):]
         if level == "dram":
-            print("ERROR: ecc_parity_dram is out of scope for phase-13c "
-                  "(NVMain ECP path lives in phase-13c-nvmain).")
-            return
+            # No DRAM check bits are modeled. hfim-core refuses the
+            # target at load; a direct run stops here, with no report.
+            raise SystemExit("fim_inject: ecc_parity_dram is not a fault "
+                             "target (no DRAM check bits are modeled); use "
+                             "--fault-type=dram with --dram-ecc")
         args.fault_type = "cache"
         args.fault_target = level
         args.check_bit_fault = True
@@ -208,6 +213,7 @@ def main():
         dram_multi_bit_count=args.dram_mbu_count,
         dram_row_size=args.dram_row_size,
         dram_ecc_enabled=args.dram_ecc,
+        dram_seed=args.dram_seed,
         cache_ecc_enabled=args.cache_ecc,
         cache_ecc_scope=args.cache_ecc_scope,
         check_bit_fault=args.check_bit_fault,
@@ -233,8 +239,9 @@ def main():
         # / Cortex-A class). Future phase-13f.b will accept
         # cache_tag_parity_l1i / _l2 variants. cache_tag has no level
         # either and takes the same L1D; without it the controller had
-        # no target cache and stopped every cache_tag injection.
-        if (args.fault_type in ("cache_tag", "cache_tag_parity")
+        # no target cache and stopped every cache_tag injection. So does
+        # coherence, whose state bits live in the L1D's lines.
+        if (args.fault_type in ("cache_tag", "cache_tag_parity", "coherence")
                 and args.fault_target == args.fault_type):
             args.fault_target = "l1d"
         cache_map = {}

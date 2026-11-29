@@ -121,6 +121,7 @@ FIMController::FIMController(const Params &p)
       dramMultiBitCount(p.dram_multi_bit_count),
       dramRowSize(p.dram_row_size),
       dramEccEnabled(p.dram_ecc_enabled),
+      dramSeed(p.dram_seed),
       cacheEccEnabled(p.cache_ecc_enabled),
       cacheEccScope(p.cache_ecc_scope),
       checkBitFault(p.check_bit_fault),
@@ -1395,6 +1396,13 @@ FIMController::injectDramFault()
         warn("FIMController: memory range is empty, cannot inject DRAM fault");
         return;
     }
+
+    // The address and the bits come from random_mt, which starts from the
+    // same seed in every gem5 process: seed it per injection, from the
+    // campaign's dram_seed, else from the injection instant as the memory
+    // fallback does. Without it every injection drew the same address.
+    random_mt.init(static_cast<uint32_t>(
+        dramSeed != 0 ? dramSeed : injectAtInstruction));
 
     // Select random target address
     Addr target = start + random_mt.random<Addr>(0, size - 1);

@@ -78,6 +78,8 @@ class FIMController : public ProbeListenerObject
     const int dramMultiBitCount;
     const int dramRowSize;
     const bool dramEccEnabled;
+    // Seed of the DRAM draws; 0 = injectAtInstruction.
+    const uint64_t dramSeed;
     // Phase-13: cache ECC opt-in. Default off (Param default = false) so
     // ECC-off cache campaigns stay reproducible against pre-phase-13 runs.
     const bool cacheEccEnabled;
