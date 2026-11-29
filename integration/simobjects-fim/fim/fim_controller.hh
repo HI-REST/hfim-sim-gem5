@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2024 HI-REST and the HFIM contributors
- * All rights reserved.
+ * SPDX-License-Identifier: MIT
  *
  * FIMController: gem5 SimObject for fault injection in SE mode.
  *

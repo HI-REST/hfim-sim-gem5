@@ -1,0 +1,16 @@
+Third-party notices
+
+HFIM's own files in this repository are under the MIT License (LICENSE).
+The following paths keep the terms of their upstream projects.
+
+gem5/
+  gem5 simulator source
+  Licence: BSD-3-Clause with the additional notices in gem5/LICENSE and gem5/COPYING; bundled libraries under gem5/ext/ keep their own LICENSE files.
+
+nvmain/
+  NVMain memory simulator source
+  Licence: the redistribution terms in its source headers (Copyright (c) 2012-2014, The Microsystems Design Laboratory, The Pennsylvania State University, BSD-style).
+
+integration/
+  HFIM fault-injection SimObjects and gem5 configurations
+  Licence: MIT (see LICENSE). Files are compiled into gem5; the combined binary is subject to gem5's terms as well.

@@ -1,7 +1,7 @@
 # -*- mode:python -*-
 
 # Copyright (C) 2024 HI-REST and the HFIM contributors
-# All rights reserved.
+# SPDX-License-Identifier: MIT
 #
 # FIMController SimObject for fault injection in gem5 SE mode.
 # Injects register, cache, and memory faults at a specified

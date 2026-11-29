@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2024 HI-REST and the HFIM contributors
- * All rights reserved.
+ * SPDX-License-Identifier: MIT
  *
  * Cache access helper for FIMController.
  *
