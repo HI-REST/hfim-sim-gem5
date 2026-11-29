@@ -55,7 +55,7 @@ configs:                   # gem5 config scripts, relative to this repo
   inject_d1: integration/configs/fim_inject_d1.py
 runtime:
   docker:
-    image: hfim-sim-gem5:23.0.5
+    image: hfim-sim-gem5:23.1.0
     binary:
       gem5: /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt
       gem5-ruby: /opt/hfim-sim-gem5/gem5/build/RISCV_MESI_Two_Level/gem5.opt
