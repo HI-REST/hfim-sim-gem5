@@ -3,7 +3,7 @@ name: hfim-sim-gem5
 description: >-
   gem5 23.0 (the nv-gem5 fork with NVMain) and HFIM's fault injectors, with
   the classic and the Ruby memory systems; runs gem5-se benchmarks.
-version: 23.0.5            # nv-gem5 v23.0 fork + FIM injector; bump major when the
+version: 23.1.0            # nv-gem5 v23.0 fork + FIM injector; bump major when the
                            # injector contract (report shape, params) changes
                            # 23.0.2: the Ruby route reads a physical address
                            # (was passing a virtual one) and walks past
@@ -33,6 +33,9 @@ version: 23.0.5            # nv-gem5 v23.0 fork + FIM injector; bump major when 
                            # process drew from the same seed and a campaign
                            # hit a handful of cells. Cache results of earlier
                            # versions are not comparable.
+                           # 23.1.0: 23.0.4 and 23.0.5 as one release, plus a
+                           # DRAM fault seeded per injection (--dram-seed) and
+                           # coherence faults on the L1 data cache.
 core: ">=1.1,<2"           # hfim-core versions this simulator is built against
 backends: [gem5, gem5-ruby]
 sdk:
