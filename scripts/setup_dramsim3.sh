@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
 # Fetch and build DRAMsim3 for the vendored nv-gem5 (phase-2b live tier).
 #
 # gem5 looks for ext/dramsim3/DRAMsim3/ (not a submodule; see the README

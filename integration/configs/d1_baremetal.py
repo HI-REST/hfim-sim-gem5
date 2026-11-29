@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
 # A manual run of a bare-metal image on the D1 board (d1_board.py), as the
 # board loads it, unchanged.
 #

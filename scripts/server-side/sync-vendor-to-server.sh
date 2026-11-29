@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
 # Sync gem5/ and nvmain/ from this repo to the
 # build server. Source-of-truth lives in vendor/ as of the
 # d048f83 vendor commit; the server's ~/nv-{gem5,NVmain}

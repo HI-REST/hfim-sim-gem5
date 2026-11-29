@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
 # Options shared by fim_golden_d1.py and fim_inject_d1.py: the ones
 # hfim-core passes to every gem5 golden/injection script, and the D1 run
 # controls a campaign adds through gem5_args.

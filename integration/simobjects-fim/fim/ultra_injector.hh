@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors */
+/* SPDX-License-Identifier: MIT */
+
 /*
  * Copyright (C) 2024-2026 HI-REST and the HFIM contributors
  * All rights reserved.

@@ -256,13 +256,13 @@ FIMController::init()
  *
  * ppRetiredInsts is a PMU probe point on BaseCPU that fires on
  * every committed instruction. The payload is uint64_t (unused
- * here — we just count events).
+ * here - we just count events).
  * ================================================================ */
 
 void
 FIMController::regProbeListeners()
 {
-    // Injection probe — only install when fault injection is enabled.
+    // Injection probe - only install when fault injection is enabled.
     // Observation-only mode (golden runs) skips this so the hot path
     // stays minimal.
     if (enabled) {
@@ -385,7 +385,7 @@ FIMController::onInstCommit(const uint64_t &val)
 }
 
 /* ================================================================
- * PC commit callback — computation-window probes (phase-0.7)
+ * PC commit callback - computation-window probes (phase-0.7)
  *
  * Called on every committed instruction WITH ITS PC via the
  * RetiredInstsPC probe point. Snapshots committedInsts the first
@@ -394,7 +394,7 @@ FIMController::onInstCommit(const uint64_t &val)
  * Invariants (documented):
  *   - First-hit wins. If fim_init is called twice (which the SE
  *     stubs disallow but defensive code is cheap), only the first
- *     icount is recorded — keeps the bound monotonic.
+ *     icount is recorded - keeps the bound monotonic.
  *   - This handler is a fast path. The PC match + ICOUNT_UNSET check
  *     short-circuits on every other instruction, so the cost is one
  *     compare per commit when the snapshot is already taken.
@@ -1009,7 +1009,7 @@ FIMController::injectCacheFault()
  * Two modes, selected by the `targetName` parameter:
  *
  *   1. **Targeted mode** (default, phase-0.7): targetName is parsed as
- *      a hex address (e.g. "0x7de68") — the VIRTUAL address of a known
+ *      a hex address (e.g. "0x7de68") - the VIRTUAL address of a known
  *      observable variable in the simulated process. We use
  *      SETranslatingPortProxy to walk the page table and corrupt that
  *      exact byte. Pre-fix this branch did not exist; every memory
@@ -1017,7 +1017,7 @@ FIMController::injectCacheFault()
  *      campaign score 100% masked regardless of seed.
  *
  *   2. **Random-DRAM fallback**: when targetName is empty, the original
- *      behaviour — pick a uniformly random byte in the full DRAM range
+ *      behaviour - pick a uniformly random byte in the full DRAM range
  *      via AbstractMemory::functionalAccess and corrupt it. Useful for
  *      "SEU anywhere in DRAM, what's the masked rate?" experiments.
  *      Python-side faultlist validation (`_validate_faultspec_target`)
@@ -1081,7 +1081,7 @@ FIMController::injectMemoryFault()
         return;
     }
 
-    // Random-DRAM fallback — kept for backward compatibility with any
+    // Random-DRAM fallback - kept for backward compatibility with any
     // workflow that wants "anywhere-in-DRAM" semantics.
     // Phase-0.7a.B A0.7.9: re-seed random_mt with the per-injection
     // anchor (injectAtInstruction) so different rows in a single
@@ -1250,7 +1250,7 @@ FIMController::writeReport(const std::string &targetDesc,
         << "  \"warmup_instructions\": " << warmupInstructions << ",\n"
         << "  \"inject_at_instruction\": " << injectAtInstruction << ",\n"
         // Phase-0.7: computation-window anchors. -1 (printed as a giant
-        // unsigned via UINT64_MAX) means "never observed" — Python uses
+        // unsigned via UINT64_MAX) means "never observed" - Python uses
         // this as the sentinel and falls back to stats.txt::numInsts.
         // We emit them always, even when fimInit/ExitAddr were 0, so
         // the JSON schema is stable across with/without-probe runs.
@@ -1374,9 +1374,9 @@ FIMController::injectUltraFault()
  *
  * Models DRAM-specific error patterns:
  * - single_bit: Standard SEU (same as memory but at DRAM level)
- * - multi_bit: Multi-Bit Upset (MBU) — adjacent cells affected
- * - row: Row hammer — corrupt entire DRAM row
- * - retention: Data retention error — random bits decay
+ * - multi_bit: Multi-Bit Upset (MBU) - adjacent cells affected
+ * - row: Row hammer - corrupt entire DRAM row
+ * - retention: Data retention error - random bits decay
  *
  * ECC simulation (SECDED): corrects 1-bit errors, detects 2-bit,
  * silent corruption on 3+ bit errors.
@@ -1506,7 +1506,7 @@ FIMController::injectDramFault()
             // For 2-bit: ECC detects (would trigger trap in real HW)
             // For 3+: silent corruption (ECC missed it)
             if (bitsFlipped == 1) {
-                // ECC corrected — mark as injected but note correction
+                // ECC corrected - mark as injected but note correction
                 inform("FIMController: ECC corrected 1-bit DRAM error at 0x%016lx", target);
                 injected = true;
                 stats.faultsInjected++;
@@ -1567,7 +1567,7 @@ FIMController::reapplyPermanentFault()
         }
     }
     // Cache and memory permanent faults would need additional state
-    // tracking (block address, memory offset) — future extension
+    // tracking (block address, memory offset) - future extension
 }
 
 /* ================================================================
@@ -1605,7 +1605,7 @@ FIMController::dumpState() const
     // Phase-0.7c: emit gem5's stock commit counter, not the
     // injection-gated FIMController::committedInsts (which stays
     // at 0 in golden mode for the same enabled-gating reason that
-    // broke the PC probe — see onInstCommitPC docblock).
+    // broke the PC probe - see onInstCommitPC docblock).
     out << "  \"total_committed_insts\": "
         << cpu->baseStats.numInsts.value() << ",\n";
 

@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors */
+/* SPDX-License-Identifier: MIT */
+
 #include <stdio.h>
 #include <stdint.h>
 static uint8_t buf[64] __attribute__((aligned(64)));

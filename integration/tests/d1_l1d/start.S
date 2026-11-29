@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors */
+/* SPDX-License-Identifier: MIT */
+
 /* D1 bare-metal start: M-mode, stack, bss, main, then idle. */
     .section .text.start
     .global _start

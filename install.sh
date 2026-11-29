@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
 # Native install: build DRAMsim3 and both gem5 variants in place.
 #
 # Usage: ./install.sh [-jN] [RISCV|RISCV_MESI_Two_Level|all]

@@ -5,7 +5,7 @@
 gem5.opt must be built **inside the same docker image it runs in**. Otherwise
 the binary links against one `libpython3.10` at build time and loads a
 different one at run time, and `Py_FinalizeEx` segfaults during interpreter
-teardown — taking down the FIMController exit callbacks that emit
+teardown - taking down the FIMController exit callbacks that emit
 `state_dump.json` and corrupting outcome classification.
 
 The server's `gem5.opt` was previously cross-compiled on the Debian 12 host
@@ -41,7 +41,7 @@ docker run --rm \
 Wall-clock: ~30-45 minutes on the server. The host `gem5.opt` at
 `~/nv-gem5/build/RISCV/gem5.opt` is overwritten with a
 matched-libpython binary. The existing campaign invocation
-(`Gem5SimulatorController.MODE_DOCKER_HOSTBIN`) needs no changes —
+(`Gem5SimulatorController.MODE_DOCKER_HOSTBIN`) needs no changes -
 campaign-time docker `run` still bind-mounts the binary into the same
 image, and now the libpython at run matches the one at build.
 
@@ -65,7 +65,7 @@ cd /path/to/FIM-client
 - `EXTRAS=/work/fim-gem5-integration/simobjects-fim/fim` points scons at the
   FIMController SimObject sources. The `simobjects-fim/fim/` layout is the
   EXTRAS namespace convention; do NOT pass `simobjects/` (without the
-  `-fim/fim` suffix) — that was the older layout pre-`6be2faf`.
+  `-fim/fim` suffix) - that was the older layout pre-`6be2faf`.
 - The mount path `/work` is arbitrary but matches the path embedded in
   prior builds' debug info, keeping `strings gem5.opt` output stable
   across rebuilds.

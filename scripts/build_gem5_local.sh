@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
 # Build a vendored nv-gem5 variant locally inside the fim-gem5-builder image.
 #
 # Usage: ./scripts/build_gem5_local.sh [RISCV|RISCV_MESI_Two_Level] [-jN]

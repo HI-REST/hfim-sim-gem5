@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
 # Rebuild gem5.opt with NVMain + bitflip.
 #
 # Phase-4 NVMain live coverage is blocked on gem5.opt being linked

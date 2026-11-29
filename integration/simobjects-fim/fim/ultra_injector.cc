@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors */
+/* SPDX-License-Identifier: MIT */
+
 /*
  * UltraInjector implementation: Tier 3 micro-architectural fault injection.
  *
@@ -631,7 +634,7 @@ UltraInjector::injectBranchPredictor(BaseCPU *cpu, const std::string &bp_target)
         return result;
     }
 
-    // Corrupt RAS by popping valid entries — next return uses stale/wrong address
+    // Corrupt RAS by popping valid entries - next return uses stale/wrong address
     const PCStateBase *topPC = ras.top();
     Addr originalAddr = topPC ? topPC->instAddr() : 0;
 

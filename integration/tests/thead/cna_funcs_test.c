@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors */
+/* SPDX-License-Identifier: MIT */
+
 /* Runs the exact machine code of chk_memcmp and vot_memcpy taken from the
    CNA images (HLH_mmult_TMR.elf; COAST chk_memcmp is byte-identical) over
    sizes 0..96 plus large ones, every src/dst alignment 0..7, and a

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
 """Generate thead_memtest.c: every XTheadMemIdx / XTheadMemPair instruction
 over a grid of immediates and indices. Each case prints the loaded register
 values, how far rs1 moved, and a checksum of the buffer, so two simulators

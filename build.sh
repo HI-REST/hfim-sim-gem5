@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
 # Build the runtime image hfim-sim-gem5:<version> (both variants + DRAMsim3).
 # Long: a full gem5 build. Cached layers make rebuilds of the injector fast.
 set -euo pipefail

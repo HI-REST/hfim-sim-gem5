@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
 # An Allwinner D1 (XuanTie C906) board for gem5 full-system bare-metal
 # runs: the image is loaded as the board loads it, unchanged.
 #

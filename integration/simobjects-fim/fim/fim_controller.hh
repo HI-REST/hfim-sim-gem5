@@ -105,7 +105,7 @@ class FIMController : public ProbeListenerObject
      * a RetiredInstsPC probe that snapshots committedInsts on the first
      * commit at each address. The values are emitted in the injection
      * report so the Python campaign layer can bound random injection
-     * draws to [fim_init_icount, fim_exit_icount] — i.e. the workload's
+     * draws to [fim_init_icount, fim_exit_icount] - i.e. the workload's
      * actual computation window, excluding loader + libc init + atexit.
      *
      * Sentinel UINT64_MAX = "never observed" (workload crashed, symbol

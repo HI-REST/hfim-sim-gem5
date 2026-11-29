@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
 # hfim-sim-gem5 runtime image: gem5.opt (classic + MESI_Two_Level) built with
 # the FIM SimObjects and NVMain, DRAMsim3, and the config scripts, on the
 # exact dependency image the binaries must run in (libpython ABI).

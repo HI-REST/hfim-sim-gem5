@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
 """Injection run of a D1 bare-metal image (hfim-core gem5_platform: d1).
 
 Restores the golden's checkpoint (fim_golden_d1.py), injects one fault at

@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors */
+/* SPDX-License-Identifier: MIT */
+
 /* L1D behaviour check for the C906 model (write-back, write-allocate,
  * 32 KB, 4-way, 64-byte lines: 128 sets, 8 KB per way).
  *

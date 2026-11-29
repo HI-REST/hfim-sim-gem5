@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+
 """
 fim_inject_ruby.py - Ruby coherence variant of fim_inject.
 
