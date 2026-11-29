@@ -3,8 +3,7 @@
 * Department of Computer Science and Engineering, The Pennsylvania State University
 * All rights reserved.
 *
-* Phase-13-NVMain-ECP (FIM, 2026-05-23): concrete implementation
-* added on top of the upstream-stub.
+* FIM: concrete implementation added on top of the upstream stub.
 *******************************************************************************/
 
 #include "FaultModels/ECP/ECP.h"

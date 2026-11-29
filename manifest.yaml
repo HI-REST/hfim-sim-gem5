@@ -1,4 +1,4 @@
-# hfim-sim-gem5 manifest. Read by hfim-core at campaign setup.
+# hfim-sim-gem5 manifest. Read by hfim at campaign setup.
 name: hfim-sim-gem5
 description: >-
   gem5 23.0 (the nv-gem5 fork with NVMain) and HFIM's fault injectors, with
@@ -36,7 +36,7 @@ version: 23.1.0            # nv-gem5 v23.0 fork + FIM injector; bump major when 
                            # 23.1.0: 23.0.4 and 23.0.5 as one release, plus a
                            # DRAM fault seeded per injection (--dram-seed) and
                            # coherence faults on the L1 data cache.
-core: ">=1.1,<2"           # hfim-core versions this simulator is built against
+core: ">=1.1,<2"           # hfim versions this simulator is built against
 backends: [gem5, gem5-ruby]
 sdk:
   build_target: gem5-se    # what the SDK must produce for this simulator: a

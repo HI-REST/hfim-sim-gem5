@@ -1,75 +1,63 @@
-# Building gem5.opt for FIM
+# Building gem5.opt for HFIM
 
-## Why this matters
+## Build where it runs
 
-gem5.opt must be built **inside the same docker image it runs in**. Otherwise
-the binary links against one `libpython3.10` at build time and loads a
-different one at run time, and `Py_FinalizeEx` segfaults during interpreter
-teardown - taking down the FIMController exit callbacks that emit
-`state_dump.json` and corrupting outcome classification.
+gem5.opt must be built in the same environment it runs in. It links
+against one `libpython3.10` at build time; if it loads a different one at
+run time, `Py_FinalizeEx` segfaults during interpreter teardown, which
+takes down the FIMController exit callbacks that write `state_dump.json`,
+and every injection is classified as a crash.
 
-The server's `gem5.opt` was previously cross-compiled on the Debian 12 host
-(Python 3.11 + a non-system libpython3.10) and bind-mounted into the
-`ghcr.io/gem5/ubuntu-22.04_all-dependencies:v23-0` runtime image (its own
-libpython3.10). The ABI mismatch produced 100% crash outcomes for every
-campaign until this build procedure was adopted.
+So the image build compiles gem5 inside
+`ghcr.io/gem5/ubuntu-22.04_all-dependencies:v23-0` and the runtime image
+is that same base (`Dockerfile`), and a native install compiles and runs
+on the same host (`install.sh`).
 
-## How to rebuild
+## How to build
 
-One-shot rebuild from a clean state. Replace the bind-mount source paths
-with whatever your checkout has:
+As an image:
 
 ```bash
-ssh <user>@<server>
-docker run --rm \
-  -v ~/nv-gem5:/work/nv-gem5 \
-  -v ~/hfim:/work \
-  -w /work/nv-gem5 \
-  --user 0:0 \
-  ghcr.io/gem5/ubuntu-22.04_all-dependencies:v23-0 \
-  bash -lc '
-    set -e
-    # If you need a fully clean rebuild, uncomment:
-    # rm -rf build/RISCV
-    scons build/RISCV/gem5.opt \
-      EXTRAS=/work/fim-gem5-integration/simobjects-fim/fim \
-      -j$(nproc)
-    ldd build/RISCV/gem5.opt | grep python  # sanity: libpython3.10.so found
-  '
+./build.sh                  # hfim-sim-gem5:<version>
 ```
 
-Wall-clock: ~30-45 minutes on the server. The host `gem5.opt` at
-`~/nv-gem5/build/RISCV/gem5.opt` is overwritten with a
-matched-libpython binary. The existing campaign invocation
-(`Gem5SimulatorController.MODE_DOCKER_HOSTBIN`) needs no changes -
-campaign-time docker `run` still bind-mounts the binary into the same
-image, and now the libpython at run matches the one at build.
+Natively, with gem5's build dependencies installed:
+
+```bash
+./install.sh -j8 all        # or RISCV / RISCV_MESI_Two_Level
+export HFIM_SIM_GEM5=$PWD
+```
+
+Both run, for each variant:
+
+```bash
+cd gem5
+scons -j8 bitflip=1 \
+  EXTRAS=<repo>/integration/simobjects-fim/fim:<repo>/nvmain \
+  build/<variant>/gem5.opt
+```
+
+A full build takes well over half an hour per variant.
 
 ## How to validate
 
 ```bash
-# 1. Smoke: gem5.opt should print help, exit 0
-docker run --rm -v $HOME/nv-gem5:$HOME/nv-gem5 \
-  ghcr.io/gem5/ubuntu-22.04_all-dependencies:v23-0 \
-  ~/nv-gem5/build/RISCV/gem5.opt --help | head -3
+# 1. Smoke: gem5.opt prints its help and exits 0
+docker run --rm hfim-sim-gem5:latest \
+  /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt --help | head -3
 
-# 2. End-to-end: fibonacci campaign should produce real MASKED/SDC outcomes,
-#    not 100% crash or 100% infrastructure_failure.
-cd /path/to/FIM-client
-./run.sh benchmarks/fibonacci --simulator gem5 -n 10
-# Expected: mix of masked / sdc / infrastructure_failure rows in the CSV.
+# 2. End to end, from a campaign repository made from
+#    hfim-template-nezha-c906-gem5:
+hfim run campaigns/fibonacci/register.yaml
+# Expected: a mix of masked and sdc rows in injections.csv, not 100% crash.
 ```
 
 ## Notes
 
-- `EXTRAS=/work/fim-gem5-integration/simobjects-fim/fim` points scons at the
-  FIMController SimObject sources. The `simobjects-fim/fim/` layout is the
-  EXTRAS namespace convention; do NOT pass `simobjects/` (without the
-  `-fim/fim` suffix) - that was the older layout pre-`6be2faf`.
-- The mount path `/work` is arbitrary but matches the path embedded in
-  prior builds' debug info, keeping `strings gem5.opt` output stable
-  across rebuilds.
-- `--user 0:0` (root inside container) is needed because scons writes
-  generated headers into `build/RISCV/` which is the bind-mounted host
-  directory; if you run as non-root you may hit permission issues
-  depending on the host directory's ownership.
+- `EXTRAS` points scons at `integration/simobjects-fim/fim`, the
+  FIMController SimObject sources, and at `nvmain/`. The
+  `simobjects-fim/fim/` layout is the EXTRAS namespace convention; pass
+  that directory, not `simobjects-fim/`.
+- `bitflip=1` is required: gem5's SConstruct defines `TU_DORTMUND` only
+  under it, and `src/mem/mem_ctrl.hh` declares the `tracer` member only
+  under `TU_DORTMUND`, so without it `mem_ctrl.cc` does not compile.

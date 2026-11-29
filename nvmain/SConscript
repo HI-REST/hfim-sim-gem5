@@ -57,7 +57,7 @@ if "nvmain" in env['EXTRAS'].lower() and not 'NVMAIN_BUILD' in env:
     def NVMainSource(src):
         return Source(src)
     Export('NVMainSource')
-    # FIM phase-14a: put the repo root on the include path so glue code
+    # FIM: put the repo root on the include path so glue code
     # can `#include "Simulators/gem5/nvmain_mem.hh"` and core sources can
     # reach "include/NVMain.h" during gem5 EXTRAS builds. This restores
     # the upstream-commented block above.

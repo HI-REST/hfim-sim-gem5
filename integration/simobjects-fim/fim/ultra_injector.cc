@@ -57,7 +57,7 @@ UltraInjector::injectPhysRegFile(
     auto &regFile = cpu->regFile;
     int numIntRegs = regFile.getNumIntRegs();
 
-    // Phase-1.3b (audit B6): only physical registers that currently
+    // Only physical registers that currently
     // back architectural state are valid targets. A flip in an
     // unallocated physreg is architecturally invisible and silently
     // inflates the masked rate. Enumerate the mapped set from both
@@ -136,7 +136,7 @@ UltraInjector::injectPhysRegFile(
  * incredibly dangerous: subsequent reads of arch reg X silently
  * return the value of a different physical register.
  *
- * Phase-1.3b (audit B5): x0 refused unless explicitly allowed.
+ * X0 refused unless explicitly allowed.
  * KNOWN SIDE EFFECTS (documented, not fixed): the stolen physical
  * register is not removed from the free list and may be handed out
  * again by normal rename; the displaced register is never returned.
@@ -156,7 +156,7 @@ UltraInjector::injectRenameMap(
         return result;
     }
 
-    // Phase-1.3b (audit B5): x0 is hardwired to zero by the ISA.
+    // X0 is hardwired to zero by the ISA.
     // Refuse unless the campaign explicitly opts in via targetName
     // "x0!" (parsed by FIMController::injectUltraFault).
     if (arch_reg_idx == 0 && !allow_x0) {
@@ -247,7 +247,7 @@ UltraInjector::injectCacheTag(BaseCache *cache, uint64_t fault_mask)
     Addr originalTag = blk->getTag();
     Addr faultyTag;
 
-    // Phase-1.3b (audit B7): bound random flips to the usable tag
+    // Bound random flips to the usable tag
     // width. The tag only stores address bits above tagShift, and no
     // real access can produce a tag wider than the address space --
     // flipping bits beyond the usable tag width creates phantom tags
@@ -291,7 +291,7 @@ UltraInjector::injectCacheTag(BaseCache *cache, uint64_t fault_mask)
     return result;
 }
 
-// Phase-13f: silicon-faithful shadow-map variant. Does NOT call
+// Silicon-faithful shadow-map variant. Does NOT call
 // setTag; registers the fault in BaseTags::fimTagFaultMap so the
 // next findBlock applies the parity verdict (false_miss / false_hit
 // / latent).
@@ -328,7 +328,7 @@ UltraInjector::injectCacheTagShadow(BaseCache *cache, uint64_t fault_mask)
 
     Addr originalTag = blk->getTag();
 
-    // Phase-1.3b (audit B7): same width-aware bounding as
+    // Same width-aware bounding as
     // injectCacheTag -- see the rationale there.
     const int tag_bits =
         gem5::floorLog2(tags->extractTag(~static_cast<Addr>(0))) + 1;
@@ -471,7 +471,7 @@ UltraInjector::injectCoherenceState(BaseCache *cache)
 /* ================================================================
  * Target C: ROB Entry Corruption (ready-bits flip)
  *
- * Phase-1.3b (audit B1): this target flips the source-readiness
+ * This target flips the source-readiness
  * bitmap (`readyRegs`) of a random in-flight instruction. An entry
  * whose readiness bits are forced may issue BEFORE its operands
  * resolve, reading stale physical register contents in a
@@ -530,16 +530,16 @@ UltraInjector::injectROB(o3::CPU *cpu, int thread_id)
  * the physical register holding its DATA source -- i.e. what the
  * store will actually write to memory.
  *
- * Phase-1.3b (audit B2): resolved through the store instruction's
+ * Resolved through the store instruction's
  * rename-time mapping (renamedSrcIdx) rather than a fresh
  * commitRenameMap lookup.
  *
- * Phase-14c fix: on RISC-V stores, srcRegIdx(0)/renamedSrcIdx(0)
- * is Rs1, the ADDRESS BASE register (sort_pri=2 in operands.isa),
- * NOT the data register. The data source is Rs2 (sort_pri=3) at
- * index 1. The old code corrupted the address base, making stores
- * write to wrong addresses instead of writing wrong data -- an
- * addressing fault masquerading as a data fault.
+ * On RISC-V stores, srcRegIdx(0)/renamedSrcIdx(0) is Rs1, the
+ * ADDRESS BASE register (sort_pri=2 in operands.isa), NOT the data
+ * register. The data source is Rs2 (sort_pri=3) at index 1.
+ * Corrupting the address base would make stores write to wrong
+ * addresses instead of writing wrong data -- an addressing fault
+ * masquerading as a data fault.
  * ================================================================ */
 
 UltraInjector::InjectionResult
@@ -561,7 +561,7 @@ UltraInjector::injectLSQ(o3::CPU *cpu, uint64_t fault_mask, int thread_id)
     auto inst = sqEntry.instruction();
     if (!inst) { result.details = "SQ front has no instruction"; return result; }
 
-    // Phase-14c: corrupt the DATA source register (srcIdx(1) on RISC-V).
+    // Corrupt the DATA source register (srcIdx(1) on RISC-V).
     // All RISC-V stores (SB/SH/SW/SD, FSW/FSD) encode:
     //   srcRegIdx(0) = Rs1 (address base, sort_pri=2)
     //   srcRegIdx(1) = Rs2 / FP source (data, sort_pri=3)
@@ -598,7 +598,7 @@ UltraInjector::injectLSQ(o3::CPU *cpu, uint64_t fault_mask, int thread_id)
 /* ================================================================
  * Target E: Branch Predictor RAS Corruption (pop variant)
  *
- * Phase-1.3b (audit B3): this target POPS 1-3 entries off the RAS.
+ * This target POPS 1-3 entries off the RAS.
  * The next returns mispredict toward stale/empty targets -- a
  * structural perturbation of the return-stack contents, NOT a
  * bit-flip of a predicted target address. Reported as
@@ -665,7 +665,7 @@ UltraInjector::injectBranchPredictor(BaseCPU *cpu, const std::string &bp_target)
  * real physical address width. This causes subsequent accesses to
  * that virtual page to silently go to the wrong physical memory.
  *
- * Phase-1.3b (audit B4) fixes:
+ * TLB target:
  *  - tlb_target is honoured: "itlb"/"itb"/"inst" select the ITLB;
  *    everything else (including empty) keeps the legacy DTB default.
  *  - Selection is uniform-random among ALL entries with pte.v set;
@@ -705,7 +705,7 @@ UltraInjector::injectTLB(BaseCPU *cpu, const std::string &tlb_target,
     }
 
     // Valid entries are those actually installed in the TLB's lookup
-    // trie. Phase-14a lesson: pte.v alone does NOT work in gem5 SE mode
+    // trie. pte.v alone does NOT work in gem5 SE mode
     // -- TlbEntry objects inserted by the SE page-table path carry a
     // zeroed PTE but a live trieHandle, which is the same validity
     // marker tlb.cc itself uses (flush/evict paths).
@@ -717,7 +717,7 @@ UltraInjector::injectTLB(BaseCPU *cpu, const std::string &tlb_target,
     }
 
     if (validIdxs.empty()) {
-        // Phase-1.3b live finding: gem5 SE-mode RISC-V never populates
+        // gem5 SE-mode RISC-V never populates
         // this TLB -- TLB::translate() delegates straight to
         // Process::pTable->translate() (tlb.cc), so no entry is ever
         // inserted and there is nothing to corrupt. TLB fault studies

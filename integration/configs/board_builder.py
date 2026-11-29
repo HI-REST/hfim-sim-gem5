@@ -79,7 +79,7 @@ def build_system_from_spec(spec_path: str, cmd: str, mem_override: str = None, a
         args: Optional parsed argparse namespace. When provided and
               ``args.mem_backend`` differs from ``gem5_builtin``, the
               factory in fim_system._build_mem_ctrl overrides the
-              board's DRAM type. Phase-2 / Phase-4 wiring.
+              board's DRAM type.
 
     Returns:
         Tuple of (system, cpu, spec_dict).
@@ -190,7 +190,7 @@ def build_system_from_spec(spec_path: str, cmd: str, mem_override: str = None, a
         system.cpu.icache_port = system.membus.cpu_side_ports
         system.cpu.dcache_port = system.membus.cpu_side_ports
 
-    # Memory controller - phase-2/4 backend dispatch overrides board's DRAM choice
+    # Memory controller - the --mem-backend dispatch overrides board's DRAM choice
     mem_backend = getattr(args, "mem_backend", "gem5_builtin") if args is not None else "gem5_builtin"
     if mem_backend != "gem5_builtin":
         # Defer to the factory in fim_system; keeps dispatch single-sourced

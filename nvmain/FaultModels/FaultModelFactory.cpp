@@ -1,5 +1,5 @@
 /*******************************************************************************
-* Phase-13-NVMain-ECP (FIM, 2026-05-23).
+* FIM: the FaultModel factory (see FaultModelFactory.h).
 *******************************************************************************/
 
 #include "FaultModels/FaultModelFactory.h"

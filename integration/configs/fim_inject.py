@@ -52,7 +52,7 @@ def parse_args():
                         choices=["register", "cache", "memory", "dram",
                                  "phys_reg", "rename_map", "rob", "lsq",
                                  "branch_pred", "cache_tag",
-                                 "cache_tag_parity",  # phase-13f
+                                 "cache_tag_parity",
                                  "coherence", "tlb"],
                         help="Fault target type (includes Tier 3 ultra targets)")
     parser.add_argument("--fault-target", type=str, required=True,
@@ -77,34 +77,33 @@ def parse_args():
                         help="Number of bits for multi_bit DRAM model")
     parser.add_argument("--dram-row-size", type=int, default=8192,
                         help="DRAM row size in bytes for row-hammer model "
-                             "(phase-4d.2: required when --dram-error-model=row)")
+                             "(required when --dram-error-model=row)")
     parser.add_argument("--dram-ecc", action="store_true",
                         help="Enable ECC simulation (SECDED)")
     parser.add_argument("--dram-seed", type=int, default=0,
                         help="Seed of the DRAM injector's draws (address, "
                              "bits); 0 = seed from --inject-at-instr")
-    # Phase-13: cache ECC. Default off so ECC-off cmdlines stay
-    # bit-identical to pre-phase-13 runs (matters for diagnosing
-    # vendor-rebuild churn).
+    # Cache ECC. Default off, so a command line without it runs exactly
+    # as it would without the ECC model.
     parser.add_argument("--cache-ecc", action="store_true",
                         help="Enable cache ECC simulation (SECDED on data)")
     parser.add_argument("--cache-ecc-scope", type=str, default="data",
                         choices=["data", "tag", "both"],
                         help="Cache ECC scope (only 'data' is wired today; "
-                             "tag/both reserved for phase-13b)")
-    # Phase-13c: check-bit (parity) injection. Targets the SRAM cells
+                             "tag/both are reserved)")
+    # Check-bit (parity) injection. Targets the SRAM cells
     # holding ECC check bits rather than data bits. Used by
     # ecc_parity_l1d / ecc_parity_l1i / ecc_parity_l2 fault types.
     parser.add_argument("--check-bit-fault", action="store_true",
-                        help="Inject into ECC check bits (phase-13c)")
-    # Phase-13e: per-level ECC policy. Three flags, each accepts
+                        help="Inject into ECC check bits")
+    # Per-level ECC policy. Three flags, each accepts
     # parity | secded | none. fim_inject picks the one matching the
     # injected level and passes it through to FIMController.
     for level in ("l1d", "l1i", "l2"):
         parser.add_argument(
             f"--cache-ecc-policy-{level}", type=str, default="",
             choices=["", "parity", "secded", "none"],
-            help=f"ECC policy for {level} (phase-13e)",
+            help=f"ECC policy for {level}",
         )
     parser.add_argument("--max-ticks", type=int, default=0,
                         help="Maximum simulation ticks (0 = unlimited)")
@@ -116,17 +115,17 @@ def parse_args():
                         help="Observable variables as name:addr:size,... (hex addrs)")
     parser.add_argument("--dump-cache-dirty", action="store_true",
                         help="Include dirty cache lines in state dump")
-    # Phase-0.7 - computation-window anchors (fim_init / fim_exit PC).
+    # Computation-window anchors (fim_init / fim_exit PC).
     # Resolved by the Python campaign layer from the ELF symbol table.
     # 0 disables the probe.
     parser.add_argument("--fim-init-addr", type=lambda s: int(s, 0), default=0,
                         help="VA of fim_init symbol (0 = disable probe)")
     parser.add_argument("--fim-exit-addr", type=lambda s: int(s, 0), default=0,
                         help="VA of fim_exit symbol (0 = disable probe)")
-    # phase-1.1 - per-set/way cache targeting. -1 = let C++ pick a random
-    # valid block (phase-0.95 behaviour). A1.1.4 (2026-09-02): the
-    # FIMController SimObject now declares cache_set/cache_way and the
-    # C++ honours them via BaseTags::findBlockBySetAndWay.
+    # Per-set/way cache targeting. -1 = let C++ pick a random
+    # valid block. The FIMController SimObject declares
+    # cache_set/cache_way and the C++ honours them via
+    # BaseTags::findBlockBySetAndWay.
     parser.add_argument("--cache-set", type=int, default=-1,
                         help="Target cache set index (-1 = random)")
     parser.add_argument("--cache-way", type=int, default=-1,
@@ -161,7 +160,7 @@ def main():
                 obs_addrs.append(int(parts[1], 0))
                 obs_sizes.append(int(parts[2], 0))
 
-    # Phase-13c: normalize ecc_parity_<level> fault types to the cache
+    # Normalize ecc_parity_<level> fault types to the cache
     # injection path BEFORE constructing FIMController (the C++ Param
     # `fault_type` is read at ctor time; rewriting after is a no-op).
     # The mechanism is identical to a cache fault (same shadow-map
@@ -174,7 +173,7 @@ def main():
                else args.fault_target)
         level = src[len("ecc_parity_"):]
         if level == "dram":
-            # No DRAM check bits are modeled. hfim-core refuses the
+            # No DRAM check bits are modeled. hfim refuses the
             # target at load; a direct run stops here, with no report.
             raise SystemExit("fim_inject: ecc_parity_dram is not a fault "
                              "target (no DRAM check bits are modeled); use "
@@ -183,9 +182,9 @@ def main():
         args.fault_target = level
         args.check_bit_fault = True
 
-    # Phase-13e: resolve per-level policy to the single cache_ecc_policy
+    # Resolve per-level policy to the single cache_ecc_policy
     # the FIMController sees. fault_target is the cache level at this
-    # point ("l1d" / "l1i" / "l2" after phase-13c rewrite).
+    # point ("l1d" / "l1i" / "l2" after the ecc_parity_ rewrite above).
     resolved_policy = ""
     if args.fault_target == "l1d":
         resolved_policy = args.cache_ecc_policy_l1d
@@ -232,12 +231,12 @@ def main():
 
     # Wire cache target if cache injection requested (includes ultra targets)
     if args.fault_type in ("cache", "cache_tag",
-                            "cache_tag_parity",  # phase-13f
+                            "cache_tag_parity",
                             "coherence"):
-        # Phase-13f: cache_tag_parity has no per-level suffix; default
+        # cache_tag_parity has no per-level suffix; default
         # to L1D (the most common parity-protected tag array in C906
-        # / Cortex-A class). Future phase-13f.b will accept
-        # cache_tag_parity_l1i / _l2 variants. cache_tag has no level
+        # / Cortex-A class); there are no cache_tag_parity_l1i / _l2
+        # variants. cache_tag has no level
         # either and takes the same L1D; without it the controller had
         # no target cache and stopped every cache_tag injection. So does
         # coherence, whose state bits live in the L1D's lines.
@@ -294,8 +293,8 @@ def main():
     print(f"FIM_TOTAL_INSTRUCTIONS: {cpu.totalInsts()}")
 
     # Dump stats explicitly before Python tears down. gem5 v23.0.1.0 SE-mode
-    # has a known atexit teardown segfault (validated 2026-05-18 via vanilla
-    # gem5 SE smoke + 7-2 debug) - the implicit dump in Py_FinalizeEx never
+    # has a known atexit teardown segfault (reproduced on a vanilla gem5
+    # SE run) - the implicit dump in Py_FinalizeEx never
     # runs. Calling dump() here guarantees stats.txt is non-empty even when
     # the teardown crashes; the segfault becomes pure post-mortem noise.
     m5.stats.dump()

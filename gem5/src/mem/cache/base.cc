@@ -839,7 +839,7 @@ BaseCache::cmpAndSwap(CacheBlk *blk, PacketPtr pkt)
         std::memcpy(blk_data, &overwrite_val, pkt->getSize());
         blk->setCoherenceBits(CacheBlk::DirtyBit);
 
-        // Phase-13b bug #2 (cmpAndSwap write half): scrub the shadow
+        // FIM (cmpAndSwap write half): scrub the shadow
         // map after the conditional store lands. Same semantics as
         // any other blk->data mutator.
         handleFimEccWriteScrub(regenerateBlkAddr(blk));
@@ -1124,7 +1124,7 @@ BaseCache::satisfyRequest(PacketPtr pkt, CacheBlk *blk, bool, bool)
             uint8_t *blk_data = blk->data + offset;
             pkt->setData(blk_data);
 
-            // Phase-13b bug #2: AMO is a read-then-write. The READ side
+            // FIM: AMO is a read-then-write. The READ side
             // runs against the (possibly corrupted) data we just copied
             // into the packet; the ECC decoder fires here, before the
             // AMO callback overwrites the byte. The WRITE side scrubs
@@ -1139,7 +1139,7 @@ BaseCache::satisfyRequest(PacketPtr pkt, CacheBlk *blk, bool, bool)
             // execute AMO operation
             (*(pkt->getAtomicOp()))(blk_data);
 
-            // Phase-13b bug #2 (write half): scrub after the atomic
+            // FIM (write half): scrub after the atomic
             // op writes blk_data.
             handleFimEccWriteScrub(fim_amo_addr);
 
@@ -1164,7 +1164,7 @@ BaseCache::satisfyRequest(PacketPtr pkt, CacheBlk *blk, bool, bool)
         // Write or WriteLine at the first cache with block in writable state
         if (blk->checkWrite(pkt)) {
             updateBlockData(blk, pkt, true);
-            // Phase-13b bug #1: any write to the block scrubs the
+            // FIM: any write to the block scrubs the
             // shadow-map record. SECDED regenerates check bits over
             // the whole granule on any write; latent SEU is gone.
             handleFimEccWriteScrub(regenerateBlkAddr(blk));
@@ -1184,7 +1184,7 @@ BaseCache::satisfyRequest(PacketPtr pkt, CacheBlk *blk, bool, bool)
         assert(pkt->hasRespData());
         pkt->setDataFromBlock(blk->data, blkSize);
 
-        // Phase-13b: shadow-map ECC decode. If the block carries a FIM
+        // FIM: shadow-map ECC decode. If the block carries a FIM
         // ECC fault record, run the oracle against the packet data.
         // The cache array stays untouched; the response is what flows
         // downstream (silicon-faithful: sense-amp -> ECC -> bus).
@@ -1403,7 +1403,7 @@ BaseCache::access(PacketPtr pkt, CacheBlk *&blk, Cycles &lat,
         assert(!pkt->needsResponse());
 
         updateBlockData(blk, pkt, has_old_data);
-        // Phase-13b bug #3: incoming writeback overwrites blk->data;
+        // FIM: incoming writeback overwrites blk->data;
         // scrub any latent fault record.
         handleFimEccWriteScrub(regenerateBlkAddr(blk));
         DPRINTF(Cache, "%s new state is %s\n", __func__, blk->print());
@@ -1481,7 +1481,7 @@ BaseCache::access(PacketPtr pkt, CacheBlk *&blk, Cycles &lat,
         assert(!pkt->needsResponse());
 
         updateBlockData(blk, pkt, has_old_data);
-        // Phase-13b bug #3: incoming WriteClean overwrites blk->data;
+        // FIM: incoming WriteClean overwrites blk->data;
         // scrub any latent fault record.
         handleFimEccWriteScrub(regenerateBlkAddr(blk));
         DPRINTF(Cache, "%s new state is %s\n", __func__, blk->print());
@@ -1637,7 +1637,7 @@ BaseCache::handleFill(PacketPtr pkt, CacheBlk *blk, PacketList &writebacks,
         assert(pkt->getSize() == blkSize);
 
         updateBlockData(blk, pkt, has_old_data);
-        // Phase-13b bug #3: fill from below overwrites blk->data.
+        // FIM: fill from below overwrites blk->data.
         // If a fault was registered before the line was refetched
         // (e.g. inject -> evict -> miss -> fill), the record is now
         // stale; scrub it. Silicon: fresh SRAM cell + fresh check
@@ -1711,7 +1711,7 @@ BaseCache::allocateBlock(const PacketPtr pkt, PacketList &writebacks)
 void
 BaseCache::invalidateBlock(CacheBlk *blk)
 {
-    // Phase-13b: clean-eviction hook. If a FIM ECC fault record is
+    // FIM: clean-eviction hook. If a FIM ECC fault record is
     // still present here, the dirty path (writebackBlk) did NOT clear
     // it - meaning this is a clean eviction. Emit latent_clean.
     // Dirty evictions hit the writebackBlk hook first and remove the
@@ -1786,7 +1786,7 @@ BaseCache::writebackBlk(CacheBlk *blk)
 
     pkt->allocate();
 
-    // Phase-13b: dirty writeback eviction. If the block carries a FIM
+    // FIM: dirty writeback eviction. If the block carries a FIM
     // ECC fault record that was never read, emit a latent_dirty marker.
     // The corrupted bytes still ship downstream (Liu et al. 2022:
     // writeback path does NOT re-check ECC; this is the propagation
@@ -2809,11 +2809,7 @@ WriteAllocator::updateMode(Addr write_addr, unsigned write_size,
 }
 
 // ----------------------------------------------------------------------
-// Phase-13b: FIM ECC shadow-map implementation.
-//
-// Design references:
-//   plans/phases/phase-13b-cache-ecc-on-read/SPEC.md
-//   plans/phases/phase-13b-cache-ecc-on-read/RESEARCH_BRIEF.md
+// FIM ECC shadow-map implementation.
 // ----------------------------------------------------------------------
 
 void
@@ -2834,7 +2830,7 @@ BaseCache::registerFimEccFault(Addr blkAddr, unsigned byte_offset,
     rec.policy = policy;
     rec.read_after_injection = false;
     fimEccFaultMap[blkAddr] = rec;
-    // Phase-13b: inform() so the Python producer sees the registration
+    // FIM: inform() so the Python producer sees the registration
     // event in gem5_stderr.log without requiring --debug-flags=Cache.
     inform("FIM-ECC registered blkAddr=0x%llx offset=%u mask=0x%02x "
            "is_check_bit=%d ecc_enabled=%d",
@@ -2874,7 +2870,7 @@ BaseCache::applyFimEccDecode(PacketPtr pkt, CacheBlk *blk,
 
     rec.read_after_injection = true;
 
-    // Phase-13e: per-level policy overrides ecc_enabled when set.
+    // FIM: per-level policy overrides ecc_enabled when set.
     // Default ("" or absent) = use ecc_enabled global (13b shape).
     bool effective_ecc_on = rec.ecc_enabled;
     bool policy_parity = false;
@@ -2905,7 +2901,7 @@ BaseCache::applyFimEccDecode(PacketPtr pkt, CacheBlk *blk,
         return true;
     }
 
-    // Phase-13e: parity-only policy. Detects odd-bit faults
+    // FIM: parity-only policy. Detects odd-bit faults
     // (signature is non-zero parity); cannot correct. Even-bit
     // faults are silent because the parity bit stays correct.
     if (policy_parity && !rec.is_check_bit) {
@@ -2934,7 +2930,7 @@ BaseCache::applyFimEccDecode(PacketPtr pkt, CacheBlk *blk,
 
     // ECC enabled. SECDED: 1-bit corrects, 2-bit detects, 3+ silent.
     if (rec.is_check_bit) {
-        // Phase-13c: check-bit fault. The data byte is clean; the
+        // FIM: check-bit fault. The data byte is clean; the
         // check bits stored alongside are corrupted. The decoder
         // computes a syndrome that points at the WRONG data position.
         // SECDED semantics on the syndrome:

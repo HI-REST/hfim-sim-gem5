@@ -46,7 +46,7 @@ NVMainSource('SimInterface.cpp')
 NVMainSource('SubArray.cpp')
 NVMainSource('Bank.cpp')
 NVMainSource('EnduranceModel.cpp')
-NVMainSource('FaultModel.cpp')        # phase-13-nvmain-ecp
+NVMainSource('FaultModel.cpp')        # FIM: optional fault model
 NVMainSource('DataEncoder.cpp')
 NVMainSource('Rank.cpp')
 NVMainSource('Prefetcher.cpp')

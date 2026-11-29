@@ -108,7 +108,7 @@ class RubySystem : public ClockedObject
     void registerMachineID(const MachineID& mach_id, Network* network);
     void registerRequestorIDs();
 
-    // Phase-6 FIM hook: enumerate registered controllers so FIMController
+    // FIM hook: enumerate registered controllers so FIMController
     // can dispatch functionalRead/Write into their TBE + MessageBuffer
     // state. Exposes private m_abs_cntrl_vec read-only.
     const std::vector<AbstractController*>& getControllers() const

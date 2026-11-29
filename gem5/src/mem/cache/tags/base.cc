@@ -90,7 +90,7 @@ BaseTags::findBlock(Addr addr, bool is_secure) const
     for (const auto& location : entries) {
         CacheBlk* blk = static_cast<CacheBlk*>(location);
 
-        // Phase-13f: tag-array ECC injection. If this entry has a
+        // FIM: tag-array ECC injection. If this entry has a
         // registered tag fault, the stored tag SRAM has corrupted
         // bits. Compute the corrupted tag and compare against the
         // lookup tag. Three outcome classes emerge:

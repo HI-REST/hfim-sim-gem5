@@ -9,7 +9,7 @@ register, cache, or memory faults at a specific committed instruction
 count. Triggered via CPU probe points (ppRetiredInsts for all CPU
 models).
 
-Install into gem5 source tree: cp -r simobjects/ nv-gem5/src/fim/
+Built into gem5 as an EXTRAS directory (see integration/BUILD.md).
 """
 
 from m5.params import *
@@ -34,13 +34,12 @@ class FIMController(ProbeListenerObject):
     # --- Optional connections (needed for cache/memory injection) ---
     target_cache = Param.BaseCache(NULL,
         "Cache to inject into (L1D, L1I, or L2)")
-    # phase-1.1 A1.1.4 (landed 2026-09-02): explicit set/way targeting for
-    # cache injection. -1 keeps the random valid-block draw.
+    # Explicit set/way targeting for cache injection. -1 keeps the random valid-block draw.
     cache_set = Param.Int(-1,
         "Cache set index to inject into (-1 = random valid block)")
     cache_way = Param.Int(-1,
         "Cache way index to inject into (-1 = random valid block)")
-    # C906 L1 work (2026-11-27): pick the line by the physical address it
+    # Pick the line by the physical address it
     # holds, and the byte inside it, instead of set/way or a random draw.
     cache_addr = Param.Addr(0,
         "Physical address whose cache line to inject into (0 = unused)")
@@ -48,21 +47,21 @@ class FIMController(ProbeListenerObject):
         "Byte offset inside the line to flip (-1 = random)")
     memory = Param.AbstractMemory(NULL,
         "Memory controller for memory injection")
-    # Phase-6 Ruby coherence: when set, ruby_{mshr,tbe,directory,
+    # Ruby coherence: when set, ruby_{mshr,tbe,directory,
     # message_buffer} target_types enumerate this RubySystem's
     # registered controllers and call functionalRead/functionalWrite
     # to bit-flip the address-keyed in-flight state (TBE m_DataBlk
     # for tbe/mshr, MessageBuffer payloads for message_buffer).
     ruby_system = Param.RubySystem(NULL,
         "RubySystem to inject coherence-subsystem faults into "
-        "(phase-6; needs gem5.opt built with --protocol=MESI_Two_Level)")
-    # Phase-6: address the Ruby injection should target. Defaults to 0,
+        "(needs gem5.opt built with --protocol=MESI_Two_Level)")
+    # Address the Ruby injection should target. Defaults to 0,
     # which the C++ side falls back to "first registered controller +
     # walk its functionalWriteBuffers without a specific addr". When
     # non-zero, FIMController bit-flips at this exact address - usually
     # the shared variable coherence_pingpong uses.
     ruby_target_addr = Param.Addr(0,
-        "Address whose TBE/MessageBuffer state to flip (phase-6)")
+        "Address whose TBE/MessageBuffer state to flip")
 
     # --- Fault specification ---
     fault_type = Param.String("register",
@@ -80,7 +79,7 @@ class FIMController(ProbeListenerObject):
     warmup_instructions = Param.UInt64(0,
         "Instructions to skip before counting (post-restore warmup)")
 
-    # --- Computation-window probes (phase-0.7) ---
+    # --- Computation-window probes ---
     # When non-zero, FIMController installs a RetiredInstsPC probe and
     # snapshots committedInsts at the first commit at each address. The
     # values are emitted in the injection report so the Python campaign
@@ -118,23 +117,23 @@ class FIMController(ProbeListenerObject):
         "Seed of the DRAM injector's draws (address, bits); the campaign "
         "derives it per injection. 0 = seed from inject_at_instruction")
 
-    # --- Cache ECC (phase-13) ---
+    # --- Cache ECC ---
     # Mirrors the DRAM ECC oracle onto the cache injection path. Default
-    # off keeps prior cache campaigns reproducible; opt-in produces a
+    # off keeps cache campaigns without ECC unchanged; opt-in produces a
     # measurable SDC delta on cache_l1d/l1i/l2 targets that real silicon
     # would have caught with SECDED on L2 (parity on L1).
     cache_ecc_enabled = Param.Bool(False,
         "Enable cache ECC simulation (SECDED on data bytes)")
     cache_ecc_scope = Param.String("data",
         "Cache ECC scope: data | tag | both "
-        "(only 'data' is wired today; tag/both reserved for phase-13b)")
-    # Phase-13c: inject into the ECC check-bit array instead of the
+        "(only 'data' is wired today; tag/both are reserved)")
+    # Inject into the ECC check-bit array instead of the
     # data array. Produces false-correct / false-DUE outcomes when ECC
     # is enabled, no-op otherwise.
     check_bit_fault = Param.Bool(False,
-        "Inject into ECC check bits (phase-13c)")
-    # Phase-13e: per-level ECC policy. Empty string = inherit
-    # cache_ecc_enabled global (13b/c semantics). Python resolves the
+        "Inject into ECC check bits")
+    # Per-level ECC policy. Empty string = inherit the global
+    # cache_ecc_enabled. Python resolves the
     # per-level value before passing here based on the wired cache.
     cache_ecc_policy = Param.String("",
         "Per-level ECC policy: parity | secded | none | '' "

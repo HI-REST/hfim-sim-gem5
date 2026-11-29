@@ -3,7 +3,7 @@
 * Department of Computer Science and Engineering, The Pennsylvania State University
 * All rights reserved.
 *
-* Phase-13-NVMain-ECP (FIM, 2026-05-23):
+* FIM:
 *   Concrete Error Correction Pointers (ECP) fault model implementation.
 *   Original file (Poremba) was a copyright-header-only stub; this fills
 *   in the algorithm per Schechter et al. "Use ECP, not ECC, for hard

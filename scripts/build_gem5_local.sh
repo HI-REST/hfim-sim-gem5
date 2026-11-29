@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
 # SPDX-License-Identifier: MIT
-# Build a vendored nv-gem5 variant locally inside the fim-gem5-builder image.
+# Build one gem5 variant of this repository inside a gem5 builder image
+# (FIM_GEM5_BUILDER_IMAGE), for iterating on the injector without a full
+# ./build.sh.
 #
 # Usage: ./scripts/build_gem5_local.sh [RISCV|RISCV_MESI_Two_Level] [-jN]
 #
-# Two things that are NOT obvious and have each cost a session:
+# Two things that are NOT obvious:
 #   1. `bitflip=1` is mandatory. nv-gem5's SConstruct only defines
 #      TU_DORTMUND=1 under that argument, and src/mem/mem_ctrl.hh guards
-#      the `tracer` member (phase-0.6c null-guard patch) behind it.
+#      the `tracer` member (see VENDOR_README.md) behind it.
 #      Without it mem_ctrl.cc fails with "does not have any field named
-#      'tracer'" (phase-6 HANDOFF 2026-05-24, again 2026-09-02).
-#   2. EXTRAS must carry BOTH the FIM SimObjects and nv-NVmain, at the
+#      'tracer'".
+#   2. EXTRAS must carry BOTH the FIM SimObjects and nvmain/, at the
 #      paths the container sees (/work/...). The saved
 #      build/<variant>/gem5.build/variables file remembers them once a
 #      build has succeeded, but a fresh variant needs them explicit.

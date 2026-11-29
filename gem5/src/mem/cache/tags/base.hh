@@ -368,7 +368,7 @@ class BaseTags : public ClockedObject
 
   public:
     // ------------------------------------------------------------------
-    // Phase-13f: tag-array ECC fault injection (parity policy)
+    // FIM: tag-array ECC fault injection (parity policy)
     //
     // FIMController registers a tag-fault record by (set, way). When
     // findBlock iterates entries during a tag lookup, the shadow map

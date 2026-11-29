@@ -101,7 +101,7 @@ Params::Params( )
     RanksPerDIMM = 1;
 
     EnduranceModel = "NullModel";
-    FaultModel = "NullFaultModel";    // phase-13-nvmain-ecp
+    FaultModel = "NullFaultModel";    // FIM: optional fault model
     DataEncoder = "default";
     EnergyModel = "current";
 
@@ -292,7 +292,7 @@ void Params::SetParams( Config *c )
     c->GetValue( "RanksPerDIMM", RanksPerDIMM );
 
     c->GetString( "EnduranceModel", EnduranceModel );
-    c->GetString( "FaultModel", FaultModel );     // phase-13-nvmain-ecp
+    c->GetString( "FaultModel", FaultModel );     // FIM: optional fault model
     c->GetString( "DataEncoder", DataEncoder );
     c->GetString( "EnergyModel", EnergyModel );
 

@@ -102,7 +102,7 @@ class Params
     int RanksPerDIMM;
 
     std::string EnduranceModel;
-    std::string FaultModel;         // phase-13-nvmain-ecp
+    std::string FaultModel;         // FIM: optional fault model
     std::string DataEncoder;
     std::string EnergyModel;
 

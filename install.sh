@@ -5,7 +5,7 @@
 #
 # Usage: ./install.sh [-jN] [RISCV|RISCV_MESI_Two_Level|all]
 #
-# Facts that have each cost a session:
+# Facts that are easy to miss:
 #   * `bitflip=1` is mandatory: nv-gem5's SConstruct only defines
 #     TU_DORTMUND=1 under it, and src/mem/mem_ctrl.hh guards the `tracer`
 #     member behind that define. Without it mem_ctrl.cc fails to compile.

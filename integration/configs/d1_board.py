@@ -14,7 +14,7 @@
 #   0x40000000  DDR3            --mem-size (1 GB on the Nezha)
 #
 # Used by d1_baremetal.py (a manual run) and by fim_golden_d1.py /
-# fim_inject_d1.py (the scripts hfim-core runs for gem5_platform: d1).
+# fim_inject_d1.py (the scripts hfim runs for gem5_platform: d1).
 
 import os
 import struct
@@ -37,7 +37,7 @@ CPU_TYPES = {
 
 def add_board_args(parser):
     """Board options. The cache ones keep the names fim_system.py uses, so
-    hfim-core's cache_config arguments reach this board unchanged."""
+    hfim's cache_config arguments reach this board unchanged."""
     parser.add_argument("--cpu-type", default="MinorCPU")
     parser.add_argument("--cpu-clock", default="1GHz")
     parser.add_argument("--mem-size", default="1GB")

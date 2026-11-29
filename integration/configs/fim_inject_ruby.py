@@ -9,7 +9,7 @@ is gem5's Ruby framework (MESI_Two_Level by default). Wires the
 FIMController to system.ruby so ruby_{mshr,tbe,directory,
 message_buffer} target_types reach real coherence state via the
 RubySystem accessor (vendor patch in
-vendor/nv-gem5/src/mem/ruby/system/RubySystem.hh) and
+gem5/src/mem/ruby/system/RubySystem.hh) and
 AbstractController's public functional* hooks.
 
 Why a separate script (vs. a --ruby flag on fim_inject.py):
@@ -22,8 +22,7 @@ common helpers (parse_args, build_system) via fim_system.py.
 
 Hard requirements:
 - Must run under a gem5.opt built with --protocol=MESI_Two_Level
-  (see phases/phase-6-ruby-coherence/SPEC.md for the build
-  recipe).
+  (gem5/build_opts/RISCV_MESI_Two_Level; see integration/BUILD.md).
 - args.num_cpus must be >= 2. Single-CPU Ruby is technically
   legal but coherence traffic is zero, so injection lands on
   dead state.
@@ -59,7 +58,7 @@ def _resolve_gem5_configs():
     ):
         if os.path.isdir(os.path.join(candidate, "common")):
             return candidate
-    # phase-14c: derive from this file's location. The FIM repo carries
+    # Derive from this file's location. The FIM repo carries
     # its own vendored tree, and docker_hostbin mode bind-mounts it at
     # the identical path inside the runtime container - so
     # <repo>/vendor/nv-gem5/configs resolves in both worlds.
@@ -141,7 +140,7 @@ def parse_args():
     parser.add_argument("--fim-exit-addr",
                         type=lambda s: int(s, 0), default=0)
 
-    # Phase-6 Ruby-specific.
+    # Ruby-specific.
     parser.add_argument("--ruby-target-addr",
                         type=lambda s: int(s, 0), default=0,
                         help="VA whose TBE/MessageBuffer state the "
@@ -149,13 +148,13 @@ def parse_args():
                              "the shared-variable address in "
                              "coherence_pingpong.")
 
-    # Phase-6 - swallow the classic checkpoint args that gem5_controller.py
+    # Swallow the classic checkpoint args that gem5_controller.py
     # emits unconditionally; SE-mode Ruby boots fresh.
     parser.add_argument("--checkpoint-dir", type=str, default="",
                         help="(Ignored on Ruby path; SE-mode boots fresh.)")
     parser.add_argument("--checkpoint-restore", type=int, default=0,
                         help="(Ignored on Ruby path.)")
-    # The cache geometry hfim-core passes, spelled as for fim_inject.py.
+    # The cache geometry hfim passes, spelled as for fim_inject.py.
     # Each shares its dest with gem5's own option (--l1d_size,
     # --cacheline_size, ...), which MESI_Two_Level reads to size its L1
     # and L2 controllers, so the geometry reaches the protocol; gem5's
@@ -218,7 +217,7 @@ def build_ruby_system(args):
         mem_ranges=[AddrRange(start=0x0, size=args.mem_size)],
     )
     system.mem_mode = "timing"
-    # The CPUs run at the board's clock when hfim-core passes one (the
+    # The CPUs run at the board's clock when hfim passes one (the
     # same --cpu-clock as fim_system.py); Ruby keeps --ruby-clock.
     if args.cpu_clock:
         system.cpu_clk_domain = SrcClockDomain(
@@ -273,7 +272,7 @@ def main():
                 obs_sizes.append(int(parts[2], 0))
 
     # FIMController instance. ruby_system + ruby_target_addr are
-    # the phase-6 additions; everything else mirrors fim_inject.
+    # the Ruby additions; everything else mirrors fim_inject.
     system.fim_controller = FIMController(  # noqa: F405
         manager=cpu0,
         cpu=cpu0,
@@ -298,15 +297,13 @@ def main():
         fim_exit_addr=args.fim_exit_addr,
     )
 
-    # Phase-14c: nvm_tags needs the NVMainMemory handle (the directory's
-    # backing store created by Ruby.create_system).
-    # Phase-6e (D4): the memory param was wired ONLY for nvm_tags, but the
-    # C++ dumpState() guards the observable-variables block with
-    # `!observableAddrs.empty() && mem` - so every ruby_* injection dumped
-    # NO variables, the bridge produced observed=None, and the classifier
-    # degenerated to all-SDC regardless of the actual outcome. Wire the
-    # backing store for every fault type; nvm_tags keeps its hard
-    # NVMainMemory requirement.
+    # nvm_tags needs the NVMainMemory handle (the directory's
+    # backing store created by Ruby.create_system). Every other fault
+    # type needs the memory too: the C++ dumpState() guards the
+    # observable-variables block with `!observableAddrs.empty() && mem`,
+    # so without it a ruby_* injection dumps no variables and the
+    # classifier cannot tell masked from sdc. Wire the backing store for
+    # every fault type; nvm_tags keeps its hard NVMainMemory requirement.
     mem_ctrls = getattr(system, "mem_ctrls", None) or []
     nvmain_handle = next(
         (c for c in mem_ctrls if isinstance(c, NVMainMemory)), None)
@@ -336,20 +333,19 @@ def main():
     root = Root(full_system=False, system=system)  # noqa: F405
     m5.instantiate()
 
-    # Phase-6.1 (SMP under SE): Process::initState() (src/sim/process.cc)
+    # SMP under SE: Process::initState() (src/sim/process.cc)
     # activates ONLY contextIds[0]; every other CPU the Process is
     # assigned to stays HALTED until the workload issues clone(), which is
     # how gem5 SE brings up a second context (src/sim/syscall_emul.hh
     # doClone: System::threads.findFree() -> shared page table -> copy
     # regs -> set sp -> activate). It cannot be done from here: neither
-    # System nor BaseCPU exports a thread-context handle to Python (the
-    # earlier `system.threads[1:]` hunk raised AttributeError right after
+    # System nor BaseCPU exports a thread-context handle to Python
+    # (`system.threads[1:]` raises AttributeError right after
     # instantiate). The multi-hart workload therefore spawns its own
-    # secondary context with clone() from hart 0's start.S and dispatches
+    # secondary context with clone() from hart 0 and dispatches
     # on the clone return value (the child's contextId is what mhartid
     # would read; M-mode CSRs are illegal in SE's U-mode). See
-    # FIM-client/benchmarks/coherence_handoff/start.S (FIM_GEM5_SE) and
-    # phases/phase-6.1-baremetal-smp/SPEC.md (G-C diagnosis).
+    # benchmarks/pingpong/main.c in hfim-template-nezha-c906-gem5.
 
     print(f"FIM Ruby Injection Run: {args.cmd}")
     print(f"  fault_type={args.fault_type} "
@@ -365,7 +361,7 @@ def main():
     print(f"Exiting @ tick {m5.curTick()} because {exit_cause}")
     print(f"FIM_EXIT_CAUSE: {exit_cause}")
     print(f"FIM_TOTAL_INSTRUCTIONS: {cpu0.totalInsts()}")
-    # Phase-6.1: per-hart retired counts so a multi-CPU run shows on its
+    # Per-hart retired counts so a multi-CPU run shows on its
     # face whether the secondary context ever ran. Single-CPU output is
     # unchanged.
     if args.num_cpus > 1:

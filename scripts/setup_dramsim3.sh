@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
 # SPDX-License-Identifier: MIT
-# Fetch and build DRAMsim3 for the vendored nv-gem5 (phase-2b live tier).
+# Fetch and build DRAMsim3 for the vendored nv-gem5.
 #
 # gem5 looks for ext/dramsim3/DRAMsim3/ (not a submodule; see the README
 # next to it) and links libdramsim3.so from that directory, which is also
-# what FIM_GEM5_LD_PATH points at. Pinned to the commit the 2026-09-02
-# local reproduction used. Rebuild gem5 afterwards
+# what FIM_GEM5_LD_PATH points at. Pinned to the same commit install.sh
+# uses. Rebuild gem5 afterwards
 # (./scripts/build_gem5_local.sh RISCV) so HAVE_DRAMSIM3 is picked up.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"

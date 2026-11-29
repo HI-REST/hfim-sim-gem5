@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 # Options shared by fim_golden_d1.py and fim_inject_d1.py: the ones
-# hfim-core passes to every gem5 golden/injection script, and the D1 run
+# hfim passes to every gem5 golden/injection script, and the D1 run
 # controls a campaign adds through gem5_args.
 
 import argparse
@@ -13,12 +13,12 @@ from d1_board import add_board_args
 def run_parser(description):
     parser = argparse.ArgumentParser(description=description)
     add_board_args(parser)
-    # hfim-core's arguments
+    # hfim's arguments
     parser.add_argument("--cmd", required=True, help="the image (ELF)")
     parser.add_argument("--checkpoint-dir", default="")
     parser.add_argument(
         "--checkpoint-at-end", action="store_true",
-        help="taken for hfim-core; the D1 golden checkpoints at "
+        help="taken for hfim; the D1 golden checkpoints at "
         "--checkpoint-symbol instead",
     )
     parser.add_argument("--max-insts", type=int, default=0)

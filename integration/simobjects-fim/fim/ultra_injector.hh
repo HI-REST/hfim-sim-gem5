@@ -76,7 +76,7 @@ class UltraInjector
     // architectural register X returns the value of a different
     // physical register. Can cause two arch regs to alias.
     //
-    // Phase-1.3b (audit B5): x0 is refused unless allow_x0 is set --
+    // X0 is refused unless allow_x0 is set --
     // RISC-V hardwires x0 to zero and real rename RAM faults cannot
     // make reads of x0 return nonzero on implementations that bypass
     // the map for the zero register. NOTE: this fault steals a
@@ -89,7 +89,7 @@ class UltraInjector
         bool allow_x0 = false);
 
     // --- ROB Entry (Target C) ---
-    // Phase-1.3b (audit B1): flips the source-readiness bitmap
+    // Flips the source-readiness bitmap
     // (`readyRegs`) of a random ROB entry, which can let the entry's
     // instruction issue before its operands resolve -- reading stale
     // data in a timing-dependent way. It does NOT corrupt the
@@ -106,7 +106,7 @@ class UltraInjector
         o3::CPU *cpu, uint64_t fault_mask, int thread_id = 0);
 
     // --- Branch Predictor (Target E) ---
-    // Phase-1.3b (audit B3): pops 1-3 entries off the RAS, making the
+    // Pops 1-3 entries off the RAS, making the
     // next returns mispredict toward stale/empty targets. This is a
     // structural perturbation, not an address bit-flip. Reported as
     // branch_pred.ras_pop.
@@ -118,7 +118,7 @@ class UltraInjector
     // "valid" but now matches a different address -- causing the
     // wrong data to be served on a future access.
     //
-    // Phase-1.3b (audit B7): random single-bit flips are bounded by
+    // Random single-bit flips are bounded by
     // the usable tag width (derived via extractTag() on the widest
     // address); explicit masks wider than that are honoured but
     // warned about (phantom-tag semantics: no real address can ever
@@ -126,12 +126,12 @@ class UltraInjector
     static InjectionResult injectCacheTag(
         BaseCache *cache, uint64_t fault_mask);
 
-    // Phase-13f: silicon-faithful tag injection via shadow map.
+    // Silicon-faithful tag injection via shadow map.
     // Does NOT mutate blk->_tag; registers a tag fault with the
     // tag-level shadow map, which BaseTags::findBlock consults on
     // the next lookup. Emits parity-style verdict markers
     // (FIM-TAG false_miss / false_hit / latent) for the producer.
-    // Phase-1.3b: same width-aware bit bounding as injectCacheTag.
+    // Same width-aware bit bounding as injectCacheTag.
     static InjectionResult injectCacheTagShadow(
         BaseCache *cache, uint64_t fault_mask);
 
@@ -148,7 +148,7 @@ class UltraInjector
     // corruption causes silent access to wrong physical memory --
     // the most dangerous TLB fault.
     //
-    // Phase-1.3b (audit B4): honours tlb_target ("itlb"/"itb"/"inst"
+    // Honours tlb_target ("itlb"/"itb"/"inst"
     // select the ITLB; everything else, including empty, keeps the
     // legacy DTB default). Selection is uniform-random among entries
     // with pte.v set. Flip range is [pageShift, pa_bits) so flips

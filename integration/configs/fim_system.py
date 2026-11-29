@@ -7,7 +7,7 @@ Shared gem5 SE-mode system builder for FIM.
 Constructs a RISC-V SE-mode system with configurable CPU, caches, and memory.
 Used by both fim_golden.py and fim_inject.py.
 
-hfim-core passes the machine the campaign's board.yaml (or the campaign)
+hfim passes the machine the campaign's board.yaml (or the campaign)
 states: --cpu-type, --cpu-clock, --mem-size, --cacheline-size and each
 cache level's size and associativity. There is an L2 only when --l2-size
 is given: a board without one runs without one, and core says so with
@@ -44,11 +44,11 @@ def add_common_args(parser):
     parser.add_argument("--l2-size", type=str, default=None,
                         help="L2 size; no L2 unless given")
     parser.add_argument("--l2-assoc", type=int, default=8)
-    # hfim-core says so when the board has no L2: a package older than
+    # hfim says so when the board has no L2: a package older than
     # 23.0.3 rejects the option instead of building its 256kB L2 silently.
     parser.add_argument("--no-l2", action="store_true",
                         help="No L2: the L1s sit on the memory bus")
-    # Phase-2 / Phase-4 memory-backend selection
+    # Memory-backend selection
     parser.add_argument(
         "--mem-backend",
         type=str,
@@ -74,7 +74,7 @@ def add_common_args(parser):
 def _build_mem_ctrl(args, mem_range):
     """Factory for the memory controller SimObject.
 
-    Phase-2 / Phase-4 wiring point: returns a configured controller for
+    Returns a configured controller for
     the chosen ``--mem-backend``. Caller wires the resulting object's
     ``.port`` to ``membus.mem_side_ports``.
     """
@@ -129,7 +129,7 @@ def _build_mem_ctrl(args, mem_range):
         # nvmain_mem.cc:162) only opens its stats stream when the
         # 'StatsFile' key is present in the config; without that NVMain
         # accumulates stats internally but writes nothing to disk and
-        # phase-4.5 producer can't see any endurance data.
+        # the endurance producer sees no data.
         try:
             import m5  # type: ignore
             stats_path = m5.options.outdir + "/NVMainStats.log"
@@ -254,7 +254,7 @@ def build_system(args):
         system.cpu.dcache_port = system.membus.cpu_side_ports
 
     # Memory controller
-    # Phase-2/Phase-4: backend-selectable memory controller
+    # Backend-selectable memory controller
     system.mem_ctrl = _build_mem_ctrl(args, system.mem_ranges[0])
     system.mem_ctrl.port = system.membus.mem_side_ports
 

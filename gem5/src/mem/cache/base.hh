@@ -1358,7 +1358,7 @@ class BaseCache : public ClockedObject
     void unserialize(CheckpointIn &cp) override;
 
     // ------------------------------------------------------------------
-    // Phase-13b: FIM ECC shadow-map fault injection
+    // FIM ECC shadow-map fault injection
     //
     // FIMController calls registerFimEccFault() at fault-injection
     // time to install a record keyed by block address. The shadow map
@@ -1381,12 +1381,12 @@ class BaseCache : public ClockedObject
     {
         unsigned byte_offset;        // offset within the cache block
         uint8_t bit_mask;            // raw bit-flip mask applied to byte
-        bool is_check_bit;           // phase-13c: fault in check bits
+        bool is_check_bit;           // fault in check bits
         bool dirty_at_injection;     // line dirty when fault registered
         bool ecc_enabled;            // cache_ecc_enabled at registration
         std::string scope;           // cache_ecc_scope: data/tag/both
         bool read_after_injection;   // set true on first satisfyRequest
-        // Phase-13e: per-level ECC policy. "" = inherit ecc_enabled
+        // FIM: per-level ECC policy. "" = inherit ecc_enabled
         // global (i.e., secded when enabled, none when disabled).
         // "parity" = detect but don't correct.
         // "secded" = correct 1-bit, detect 2-bit, silent 3+.

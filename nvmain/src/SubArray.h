@@ -40,7 +40,7 @@
 #include "src/NVMObject.h"
 #include "src/Config.h"
 #include "src/EnduranceModel.h"
-#include "src/FaultModel.h"    // phase-13-nvmain-ecp
+#include "src/FaultModel.h"    // FIM: optional fault model
 #include "src/DataEncoder.h"
 #include "include/NVMAddress.h"
 #include "include/NVMainRequest.h"
@@ -192,7 +192,7 @@ class SubArray : public NVMObject
 
     DataEncoder *dataEncoder;
     EnduranceModel *endrModel;
-    // phase-13-nvmain-ecp: optional fault correction model. NULL or
+    // FIM: optional fault correction model. NULL or
     // a NullFaultModel means no correction. ECP and friends consume
     // a per-line pointer pool on each hardError.
     FaultModel *faultModel;

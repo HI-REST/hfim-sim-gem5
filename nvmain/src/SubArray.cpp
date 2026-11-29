@@ -38,7 +38,7 @@
 #include "include/NVMHelpers.h"
 #include "Endurance/EnduranceModelFactory.h"
 #include "Endurance/NullModel/NullModel.h"
-#include "FaultModels/FaultModelFactory.h"     // phase-13-nvmain-ecp
+#include "FaultModels/FaultModelFactory.h"     // FIM: optional fault model
 #include "Endurance/Distributions/Normal.h"
 #include "DataEncoders/DataEncoderFactory.h"
 
@@ -137,7 +137,7 @@ SubArray::SubArray( )
 
     endrModel = NULL;
     dataEncoder = NULL;
-    // phase-13-nvmain-ecp
+    // FIM: optional fault model
     faultModel = NULL;
     faultCorrectedCount = 0;
 
@@ -203,7 +203,7 @@ void SubArray::SetConfig( Config *c, bool createChildren )
             dataEncoder->SetStats( GetStats( ) );
         }
 
-        /* phase-13-nvmain-ecp: optional fault-correction model. The
+        /* FIM: optional fault-correction model. The
          * factory falls back to a NullFaultModel (returns false from
          * Fault()) when the config key is absent. */
         faultModel = FaultModelFactory::CreateFaultModel( p->FaultModel );
@@ -227,10 +227,9 @@ void SubArray::RegisterStats( )
         dataEncoder->RegisterStats( );
     }
 
-    /* phase-13-nvmain-ecp: surface the correction count so the
-     * Python producer can parse it from NVMainStats.log. Name is
-     * intentional - matches the column added in fim/core/
-     * gem5_producers.py phase-13-nvmain-ecp wire-up. */
+    /* FIM: surface the correction count so the Python producer can
+     * parse it from NVMainStats.log. The name matches the column
+     * hfim's gem5 producer (fim/core/gem5_producers.py) reads. */
     AddStat(faultCorrectedCount);
 
     if( p->EnergyModel == "current" )
@@ -1441,7 +1440,7 @@ ncycle_t SubArray::UpdateEndurance( NVMainRequest *request )
 
             if( hardError )
             {
-                /* phase-13-nvmain-ecp: consult the FaultModel BEFORE
+                /* FIM: consult the FaultModel BEFORE
                  * accepting the hardError verdict. ECP and similar
                  * models can allocate a pointer from a per-line
                  * pool to remap the failed cell. If the model
@@ -1452,7 +1451,7 @@ ncycle_t SubArray::UpdateEndurance( NVMainRequest *request )
                  * line stays alive, faultCorrectedCount++).
                  *
                  * NullFaultModel (or NULL faultModel) returns false
-                 * unconditionally; behaviour matches pre-phase-13c
+                 * unconditionally; behaviour matches upstream
                  * NVMain. */
                 bool corrected = false;
                 if( faultModel != NULL ) {

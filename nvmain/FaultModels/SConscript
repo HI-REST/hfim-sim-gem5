@@ -1,4 +1,4 @@
-# Phase-13-NVMain-ECP (FIM, 2026-05-23): top-level SConscript for
+# FIM: top-level SConscript for
 # the FaultModels directory. Builds the factory; individual model
 # implementations (ECP/, etc.) are built by their own SConscripts
 # auto-discovered by the top-level SConstruct walk.

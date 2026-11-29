@@ -1,5 +1,5 @@
 /*******************************************************************************
-* Phase-13-NVMain-ECP (FIM, 2026-05-23): factory parallel to
+* FIM: factory parallel to
 * Endurance/EnduranceModelFactory.h. Dispatches on a string key to
 * return a FaultModel subclass instance.
 *******************************************************************************/

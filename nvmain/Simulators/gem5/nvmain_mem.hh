@@ -164,7 +164,7 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
 
     bool NVMainWarmUp;
 
-    // FIM phase-14c INC-1/2: NVM-resident tag store (see NVMainMemory.py).
+    // FIM: NVM-resident tag store (see NVMainMemory.py).
     // Implementation note: NVM::CacheBank was evaluated first but is
     // unusable from outside NVMain's hierarchy -- FindSet() indexes
     // cacheEntry[addr.GetRow()] with a *translated DRAM row number*,
@@ -172,17 +172,17 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
     // CacheBank.cpp:134). The store below models the same thing with
     // exact LRU semantics at line granularity.
     //
-    // INC-2: per-line coherence state. The directory observes request
+    // Per-line coherence state. The directory observes request
     // types, so a faithful shadow derives: read fill -> S, any write
     // touch -> M (dirty). E is not derivable without protocol snooping
-    // and is deferred to INC-3 (trusted lookup).
+    // and is not modelled.
     static constexpr uint8_t TAG_S = 1;
     static constexpr uint8_t TAG_M = 2;
     uint64_t tagStoreCapacity;
     std::unordered_map<uint64_t, uint8_t> tagStoreLines; // line -> TAG_S/TAG_M
     std::list<uint64_t> tagStoreLru;                     // front = LRU
-    // Phase-14c INC-3: monotonically increasing sequence stamped on every
-    // shadow access. Structural insight (post-review): shadow-M is set BY
+    // Monotonically increasing sequence stamped on every
+    // shadow access. Shadow-M is set BY
     // an arriving writeback, so every shadow-M line's writeback is in the
     // past -- no M-picker can find a pending one. The causally sound
     // target is the NEWEST S line: its install was the read-fill of a
@@ -190,7 +190,7 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
     // still ahead. tagLastSeq feeds that picker.
     std::unordered_map<uint64_t, uint64_t> tagLastSeq;
     uint64_t tagSeqCounter = 0;
-    // Phase-14c INC-3 drop mode: when armed, the NEXT arriving dirty
+    // Writeback drop mode: when armed, the NEXT arriving dirty
     // writeback is functionally suppressed (lost dirty data -> real SDC
     // downstream). Line-agnostic by design: under tiny-cache thrash the
     // victims span the whole run, so "which line" is unknowable at the
@@ -212,7 +212,7 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
     void DumpTagStore(bool mark_final = true);
     void WriteTagStats(const std::string &path);
 
-    // FIM phase-14c: nvm_tags fault target (public API; the rest of
+    // FIM: nvm_tags fault target (public API; the rest of
     // the tag store stays private).
     // Picks a uniformly random resident line and toggles its S<->M
     // state (M->S silently drops dirty semantics; S->M fabricates a
@@ -226,7 +226,7 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
     // implementation-defined and would break replay reproducibility.
     bool NvmTagFaultInjectDeterministic(uint64_t seed, uint64_t mask,
                                         uint64_t &origEnc, uint64_t &newEnc);
-    // INC-3 (functional gate): true when this WRITE must NOT reach the
+    // Functional gate: true when this WRITE must NOT reach the
     // backing store because the (possibly faulted) shadow state says the
     // line is clean -- a real lost dirty writeback. Reads always pass.
     bool NvmTagShouldDropWrite(gem5::PacketPtr pkt);
@@ -235,10 +235,10 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
     uint64_t tagFaultsInjected;
     uint64_t tagLostWritebacks;
     // Lines corrupted by an nvm_tags injection. ONLY these are eligible
-    // for INC-3 writeback drops: benign S-state lines whose first dir-
+    // for writeback drops: benign S-state lines whose first dir-
     // visible event is a writeback (Ruby upgraded them internally) must
     // pass through untouched, otherwise every dirty eviction in the
-    // machine gets dropped and the run corrupts itself (seen live).
+    // machine gets dropped and the run corrupts itself.
     std::unordered_set<uint64_t> tagFaultedLines;
 
     NVMainStatPrinter statPrinter;
@@ -274,11 +274,8 @@ class NVMainMemory : public gem5::memory::AbstractMemory, public NVM::NVMObject
 
     MemoryPort port;
     static NVMainMemory *masterInstance;
-    // Phase-14a G3: the old `otherInstance` single pointer was write-only
-    // (set once per non-master instance, never read) and lossy with >=3
-    // instances -- each newcomer overwrote the last. allInstances below is
-    // the authoritative registry; the retry path at nvmain_mem.cc iterates
-    // it. otherInstance is removed.
+    // FIM: allInstances is the authoritative registry of every
+    // instance; the retry path in nvmain_mem.cc iterates it.
     std::vector<NVMainMemory *> allInstances;
     bool retryRead, retryWrite, retryResp;
     std::deque<gem5::PacketPtr> responseQueue;

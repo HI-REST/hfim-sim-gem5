@@ -27,7 +27,7 @@
 namespace gem5
 {
 
-// Phase-6: forward-declare so fim_controller.hh stays light. The
+// Forward-declare so fim_controller.hh stays light. The
 // full RubySystem.hh + AbstractController.hh pull a lot; .cc gets
 // them.
 namespace ruby { class RubySystem; }
@@ -48,12 +48,12 @@ class FIMController : public ProbeListenerObject
     BaseCPU *cpu;
     BaseCache *targetCache;
     memory::AbstractMemory *mem;
-    // Phase-6 Ruby: optional. NULL when fim_inject.py builds a
+    // Ruby: optional. NULL when fim_inject.py builds a
     // classic-cache system. Non-NULL when fim_inject_ruby.py wires
     // a RubySystem - in which case ruby_* targets are reachable.
     ruby::RubySystem *rubySystem;
     Addr rubyTargetAddr;
-    // phase-1.1 A1.1.4: explicit cache set/way (-1 = random valid block)
+    // Explicit cache set/way (-1 = random valid block)
     const int cacheSet;
     const int cacheWay;
     // explicit line by physical address (0 = unused) and byte (-1 = random)
@@ -64,7 +64,7 @@ class FIMController : public ProbeListenerObject
     const std::string faultType;
     const std::string targetName;
     uint64_t faultMask;
-    // phase-6e: where faultMask came from. "explicit" when the
+    // Where faultMask came from. "explicit" when the
     // Python launcher passed a nonzero --fault-mask (the faultlist's
     // bit_position), "rng_fallback" when the constructor drew one from
     // gem5's default-seeded random_mt. Emitted in injection_report.json
@@ -80,14 +80,14 @@ class FIMController : public ProbeListenerObject
     const bool dramEccEnabled;
     // Seed of the DRAM draws; 0 = injectAtInstruction.
     const uint64_t dramSeed;
-    // Phase-13: cache ECC opt-in. Default off (Param default = false) so
-    // ECC-off cache campaigns stay reproducible against pre-phase-13 runs.
+    // Cache ECC opt-in. Default off (Param default = false), so a cache
+    // campaign without ECC runs exactly as without the ECC model.
     const bool cacheEccEnabled;
     const std::string cacheEccScope;
-    // Phase-13c: check-bit injection flag, forwarded to BaseCache's
+    // Check-bit injection flag, forwarded to BaseCache's
     // registerFimEccFault as is_check_bit.
     const bool checkBitFault;
-    // Phase-13e: per-level ECC policy. Empty = inherit cacheEccEnabled.
+    // Per-level ECC policy. Empty = inherit cacheEccEnabled.
     const std::string cacheEccPolicy;
 
     const bool enabled;
@@ -129,15 +129,15 @@ class FIMController : public ProbeListenerObject
     /* ---- Runtime state ---- */
     uint64_t committedInsts;
     bool injected;
-    // Phase-1.3b: guards against the commit-probe retry storm after a
+    // Guards against the commit-probe retry storm after a
     // failed ultra injection (see injectUltraFault docblock).
     bool ultraAttempted;
-    // phase-0.7g: single-shot trigger. Before, a failed attempt (no valid
-    // block, no holder, slot not valid) left `injected` false and
-    // onInstCommit re-tried on EVERY later instruction, so the fault
-    // silently landed at a later instant than injections.csv documents
-    // (or spammed a warning per instruction). One attempt at the
-    // requested instant; a miss is a miss.
+    // Single-shot trigger. A failed attempt (no valid block, no holder,
+    // slot not valid) leaves `injected` false; without this flag
+    // onInstCommit would retry on EVERY later instruction, so the fault
+    // would land at a later instant than injections.csv documents (or
+    // warn once per instruction). One attempt at the requested instant;
+    // a miss is a miss.
     bool injectAttempted;
     bool warmupComplete;
 
@@ -151,9 +151,9 @@ class FIMController : public ProbeListenerObject
     void injectCacheFault();
     void injectMemoryFault();
     void injectUltraFault();  // Tier 3: micro-architectural targets
-    // Phase-14c: fault the NVM-resident tag store (INC-1/2 shadow).
+    // Fault the NVM-resident tag store (the shadow in nvmain_mem).
     void injectNvmTags();
-    // Phase-6 (Ruby coherence): MSHR / TBE / directory / message-buffer.
+    // Ruby coherence: MSHR / TBE / directory / message-buffer.
     // Uses RubySystem::getControllers() + AbstractController's existing
     // functionalRead/Write public hooks. SLICC autogen already wires
     // those to walk TBE m_DataBlk + MessageBuffer payloads.

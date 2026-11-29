@@ -10,7 +10,7 @@
  */
 
 #include "fim/fim_controller.hh"
-#include "Simulators/gem5/nvmain_mem.hh" // phase-14c nvm_tags
+#include "Simulators/gem5/nvmain_mem.hh" // nvm_tags
 
 #include <fstream>
 #include <iterator>
@@ -37,7 +37,7 @@
 #include "sim/process.hh"
 #include "sim/core.hh"
 #include "sim/cur_tick.hh"
-// Phase-6 Ruby coherence: needed by injectRubyControllerFault to
+// Ruby coherence: needed by injectRubyControllerFault to
 // enumerate controllers + call functionalRead/Write.
 #include "mem/ruby/system/RubySystem.hh"
 #include "mem/ruby/slicc_interface/AbstractController.hh"
@@ -168,7 +168,7 @@ FIMController::FIMController(const Params &p)
 
     // Generate random single-bit mask if none specified.
     //
-    // phase-6e: this fallback draws from the GLOBAL random_mt, which every
+    // This fallback draws from the GLOBAL random_mt, which every
     // fresh gem5 process seeds identically - so across a campaign of
     // one-subprocess-per-injection runs the "random" bit is the SAME bit
     // every time (0x40 observed), while the Python faultlist reports a
@@ -222,12 +222,12 @@ FIMController::init()
         "phys_reg", "rename_map", "rob", "lsq",
         "branch_pred", "cache_tag", "cache_tag_parity",
         "coherence", "tlb",
-        // Phase-6 Ruby coherence subsystem targets. Reach the
+        // Ruby coherence subsystem targets. Reach the
         // SLICC-generated AbstractController state via
         // injectRubyControllerFault. Requires a gem5.opt built with
-        // --protocol=MESI_Two_Level (see phases/phase-6-*).
+        // --protocol=MESI_Two_Level.
         "ruby_mshr", "ruby_tbe", "ruby_directory", "ruby_message_buffer",
-        "nvm_tags", // phase-14c: NVM-resident tag store fault target
+        "nvm_tags", // NVM-resident tag store fault target
     };
     fatal_if(validTypes.find(faultType) == validTypes.end(),
         "FIMController: invalid fault_type '%s'", faultType.c_str());
@@ -275,7 +275,7 @@ FIMController::regProbeListeners()
                 cpu->name());
     }
 
-    // Phase-0.7: PC probe is independent of `enabled`. Golden runs
+    // PC probe is independent of `enabled`. Golden runs
     // (enabled=False) still need fim_init / fim_exit committedInsts
     // snapshots so the campaign layer can bound random draws.
     // Install whenever at least one anchor address is configured.
@@ -310,7 +310,7 @@ FIMController::startup()
                 stateDumpFile.c_str());
     }
 
-    // Phase-13b: at simulation end, flush the target cache so any
+    // At simulation end, flush the target cache so any
     // FIM ECC fault record still resident (line was never read OR
     // never evicted during workload runtime) hits the eviction hook
     // and surfaces latent_clean / latent_dirty. Without this, small
@@ -324,7 +324,7 @@ FIMController::startup()
         });
     }
 
-    // Phase-13f: parallel drain for the tag-array shadow map. Same
+    // Parallel drain for the tag-array shadow map. Same
     // rationale - workloads that exit before touching the corrupted
     // cache set produce zero verdict markers; drain at exit so any
     // unconsumed tag fault surfaces as latent_unconsumed.
@@ -358,14 +358,12 @@ FIMController::onInstCommit(const uint64_t &val)
     if (injected)
         return;
 
-    // phase-0.7g: committedInsts is the ABSOLUTE retired-instruction
-    // count, the same clock the Python faultlist draws inject_at from
-    // (golden trace icounts) and the same number injections.csv prints.
-    // Before, warmup reset the counter to 0, so with warmup_instructions
-    // = N every injection silently landed N instructions later than the
-    // CSV said, and on a short benchmark (fibonacci, 6.7k instructions,
-    // N=1000) it never landed at all while the rows read "masked".
-    // Warmup now only GATES injection; it never rebases the clock.
+    // committedInsts is the ABSOLUTE retired-instruction count, the
+    // same clock the Python faultlist draws inject_at from (golden trace
+    // icounts) and the same number injections.csv prints. Warmup only
+    // GATES injection; it never rebases the clock (rebasing would land
+    // every injection warmup_instructions later than the CSV says, or
+    // never on a short benchmark).
     committedInsts++;
     if (!warmupComplete) {
         if (committedInsts >= warmupInstructions) {
@@ -386,7 +384,7 @@ FIMController::onInstCommit(const uint64_t &val)
 }
 
 /* ================================================================
- * PC commit callback - computation-window probes (phase-0.7)
+ * PC commit callback - computation-window probes
  *
  * Called on every committed instruction WITH ITS PC via the
  * RetiredInstsPC probe point. Snapshots committedInsts the first
@@ -400,23 +398,19 @@ FIMController::onInstCommit(const uint64_t &val)
  *     short-circuits on every other instruction, so the cost is one
  *     compare per commit when the snapshot is already taken.
  *   - Reads BaseCPU::baseStats.numInsts.value() (gem5's stock commit
- *     counter) at probe time. Phase-0.7c rewrite (2026-05-21): the
- *     prior implementation read FIMController::committedInsts, but
+ *     counter) at probe time, not FIMController::committedInsts:
  *     that counter is only mutated inside onInstCommit, which is
- *     gated on enabled=true. Golden runs (enabled=false) never
- *     installed onInstCommit, so committedInsts stayed at 0 forever
- *     and every fim_init / fim_exit snapshot recorded 0. The same
- *     enabled-gating left warmupComplete stuck at false in golden
- *     mode, short-circuiting this handler before it could even read
- *     the counter. Dropping the warmup guard + reading the CPU stat
- *     decouples the observability path from the injection state
- *     machine. See phases/phase-0.7c-pc-probe-harvest/SPEC.md.
+ *     gated on enabled=true and not installed for golden runs
+ *     (enabled=false), so it would read 0 there. For the same reason
+ *     this handler has no warmup guard (warmupComplete never flips in
+ *     golden mode). Reading the CPU stat decouples the observability
+ *     path from the injection state machine.
  * ================================================================ */
 
 void
 FIMController::onInstCommitPC(const Addr &pc)
 {
-    // Phase-0.7c: removed the `if (!warmupComplete) return;` guard.
+    // No `if (!warmupComplete) return;` guard here.
     // warmupComplete is only flipped inside onInstCommit, which is
     // not installed for golden runs. The PC probe is observability-
     // only - it must fire regardless of injection state.
@@ -490,7 +484,7 @@ FIMController::injectFault()
 }
 
 /* ================================================================
- * Ruby coherence subsystem injection (phase-6 sub-phase 6b/6c real)
+ * Ruby coherence subsystem injection
  *
  * Maps the four ruby_* target types onto AbstractController's
  * existing public functional* hooks, which SLICC autogen wires for
@@ -550,13 +544,12 @@ FIMController::injectRubyControllerFault()
         "Pass it via fim_inject_ruby.py --ruby-target-addr 0x... .",
         faultType.c_str());
 
-    // phase-6e D9 (found by the phase-6.1 diagnosis 2026-09-02): the
-    // Python side resolves ruby_target_addr from the ELF symbol table,
+    // The Python side resolves ruby_target_addr from the ELF symbol table,
     // i.e. a VIRTUAL address, but Ruby controllers are keyed by PHYSICAL
     // block address. Under SE mode the process page table maps VAs to
     // whatever physical pages gem5 handed out (VA 0x80000000 -> PA 0x0
-    // in the 2-hart run), so every ruby_* injection before this fix
-    // probed the wrong physical line. Translate through the process
+    // in the 2-hart run), so probing by VA hits the wrong physical
+    // line. Translate through the process
     // page table, exactly as the memory injector and the observable
     // dump do via SETranslatingPortProxy. Full-system (identity or
     // MMU-managed) is not a supported Ruby target yet; refuse rather
@@ -594,11 +587,10 @@ FIMController::injectRubyControllerFault()
     // machines; the cache-side fault types (ruby_tbe / ruby_mshr /
     // ruby_message_buffer) must SKIP directory machines: TBE/MSHR
     // transaction state lives in the L1/L2 controllers, and
-    // getControllers() lists the Directory first, so the old
-    // accept-anything loop silently landed every cache-side injection
-    // on the Directory's stale memory-side copy (reports read
-    // "ruby_tbe (controller Directory-0)" and a 144-injection
-    // reproduction returned original_value 0x0 on all rows).
+    // getControllers() lists the Directory first, so an
+    // accept-anything loop would land every cache-side injection on
+    // the Directory's stale memory-side copy (original_value 0x0 on
+    // every row).
     // MachineType enum values differ per protocol; string-compare the
     // machineID type name to stay protocol-portable.
     std::vector<ruby::AbstractController *> candidates;
@@ -621,11 +613,10 @@ FIMController::injectRubyControllerFault()
         faultType.c_str(), ctrls.size());
 
     if (faultType == "ruby_tbe" || faultType == "ruby_mshr") {
-        // phase-6e: the SLICC-autogen functionalRead on a cache-side
+        // The SLICC-autogen functionalRead on a cache-side
         // controller dereferences getCacheEntry(addr) unconditionally
         // when no TBE exists, and segfaults when the line is not
-        // resident (11/12 runs of the first corrected ruby_mshr
-        // campaign died this way). getAccessPermission() is the
+        // resident. getAccessPermission() is the
         // protocol-portable predicate: every autogen null-checks both
         // the TBE table and the cache entry before answering, and
         // returns NotPresent when neither holds the block. Walk the
@@ -844,7 +835,7 @@ FIMController::injectCacheFault()
             return;
         }
     } else if (cacheSet >= 0 && cacheWay >= 0) {
-        // phase-1.1 A1.1.4: explicit slot. The Python side validated the
+        // Explicit slot. The Python side validated the
         // range against the cache geometry; a slot out of range writes no
         // report, so the row is an infrastructure failure.
         auto *entry = cacheTags->findBlockBySetAndWay(cacheSet, cacheWay);
@@ -909,13 +900,12 @@ FIMController::injectCacheFault()
     uint8_t original = targetBlk->data[offset];
     uint8_t mask = static_cast<uint8_t>(faultMask & 0xFF);
 
-    // phase-1.5 semantics restored (regressed silently by the phase-13b
-    // shadow map, which only knows XOR): fold the fault MODEL into the
+    // The shadow map only knows XOR, so fold the fault MODEL into the
     // mask the shadow map applies. bit_flip keeps the raw mask;
     // stuck_at_0 clears only the masked bits that are currently 1;
     // stuck_at_1 sets only the masked bits that are currently 0. The
     // report's faulty value is then original ^ mask, exactly the byte
-    // the ECC decode will present, and A1.5.1/A1.5.2 hold again.
+    // the ECC decode will present.
     {
         uint8_t faulty_byte = applyFaultModelByte(original, mask);
         mask = static_cast<uint8_t>(original ^ faulty_byte);
@@ -960,19 +950,16 @@ FIMController::injectCacheFault()
         return;
     }
 
-    // Phase-13b: shadow-map injection. The byte is NOT written to
+    // Shadow-map injection. The byte is NOT written to
     // blk->data here. We register a fault record with BaseCache; the
     // ECC decode oracle runs at the NEXT read on this block in
     // satisfyRequest(), and the eviction hooks in invalidateBlock /
     // writebackBlk surface latent_clean / latent_dirty when the line
     // leaves without ever being read.
     //
-    // Pre-13b behaviour (in-place blk->data[offset] = faulty + the
-    // synchronous oracle that immediately undid it for 1-bit ECC-on)
-    // is intentionally retired. The synchronous oracle was a counter,
-    // not a model: by undoing the write inside the same C++ frame,
-    // no other SimObject ever observed the corruption. See
-    // phases/phase-13b-cache-ecc-on-read/RESEARCH_BRIEF.md.
+    // An in-place write undone at once by a synchronous ECC oracle
+    // would be a counter, not a model: undone inside the same C++
+    // frame, no other SimObject would ever observe the corruption.
     Addr blkAddr = targetCache->fimGetBlockAddr(targetBlk);
     bool dirtyAtInj = targetBlk->isSet(CacheBlk::DirtyBit);
     targetCache->registerFimEccFault(blkAddr, (unsigned)offset, mask,
@@ -997,7 +984,7 @@ FIMController::injectCacheFault()
     // The writeReport here records the INJECTION event. ECC outcomes
     // (corrected / detected / latent_clean / latent_dirty) are
     // surfaced by BaseCache via its own inform()/DPRINTF channel and
-    // parsed by the producer downstream - phase-13b producer ticket.
+    // parsed by the producer downstream.
     writeReport("cache[set=" + std::to_string(targetBlk->getSet()) +
                 ",way=" + std::to_string(targetBlk->getWay()) +
                 ",off=" + std::to_string(offset) + "]",
@@ -1009,13 +996,12 @@ FIMController::injectCacheFault()
  *
  * Two modes, selected by the `targetName` parameter:
  *
- *   1. **Targeted mode** (default, phase-0.7): targetName is parsed as
+ *   1. **Targeted mode** (default): targetName is parsed as
  *      a hex address (e.g. "0x7de68") - the VIRTUAL address of a known
  *      observable variable in the simulated process. We use
  *      SETranslatingPortProxy to walk the page table and corrupt that
- *      exact byte. Pre-fix this branch did not exist; every memory
- *      injection landed at a random DRAM byte, making every memory
- *      campaign score 100% masked regardless of seed.
+ *      exact byte. A random DRAM byte would leave almost every memory
+ *      campaign 100% masked regardless of seed.
  *
  *   2. **Random-DRAM fallback**: when targetName is empty, the original
  *      behaviour - pick a uniformly random byte in the full DRAM range
@@ -1029,7 +1015,7 @@ FIMController::injectCacheFault()
 void
 FIMController::injectMemoryFault()
 {
-    // Phase-0.7: targeted-mode dispatch via SETranslatingPortProxy.
+    // Targeted-mode dispatch via SETranslatingPortProxy.
     // targetName is the hex address chosen by the Python faultlist
     // generator (typically an offset inside an observable variable like
     // `volatile uint64_t result[N]`).
@@ -1048,7 +1034,7 @@ FIMController::injectMemoryFault()
         ThreadContext *tc = cpu->getContext(0);
         SETranslatingPortProxy virt_mem(tc, SETranslatingPortProxy::Always);
 
-        // phase-1.5 skip-recovery: 8-byte RMW so any bit position in
+        // 8-byte RMW so any bit position in
         // [0..63] from faultMask actually flips a physical bit. The
         // earlier 1-byte version (silicon-pure: one cell) made bits
         // >= 8 produce a zero-mask byte write and the campaign
@@ -1084,7 +1070,7 @@ FIMController::injectMemoryFault()
 
     // Random-DRAM fallback - kept for backward compatibility with any
     // workflow that wants "anywhere-in-DRAM" semantics.
-    // Phase-0.7a.B A0.7.9: re-seed random_mt with the per-injection
+    // Re-seed random_mt with the per-injection
     // anchor (injectAtInstruction) so different rows in a single
     // campaign pick distinct addresses. Without this, every gem5
     // subprocess starts with the same seed and every random-DRAM
@@ -1139,9 +1125,9 @@ FIMController::injectMemoryFault()
 }
 
 /* ================================================================
- * Phase-14c: NVM-resident tag store fault target ("nvm_tags")
+ * NVM-resident tag store fault target ("nvm_tags")
  *
- * Requires the memory handle to be an NVMainMemory with the INC-1/2
+ * Requires the memory handle to be an NVMainMemory with its
  * tag store enabled (fim_inject_ruby.py wires system.mem_ctrls[0]).
  * Toggles a random resident line's S<->M state; the effect surfaces
  * downstream as a dirty_eviction delta vs the unfaulted baseline
@@ -1250,7 +1236,7 @@ FIMController::writeReport(const std::string &targetDesc,
         << "  \"tick\": " << curTick() << ",\n"
         << "  \"warmup_instructions\": " << warmupInstructions << ",\n"
         << "  \"inject_at_instruction\": " << injectAtInstruction << ",\n"
-        // Phase-0.7: computation-window anchors. -1 (printed as a giant
+        // Computation-window anchors. -1 (printed as a giant
         // unsigned via UINT64_MAX) means "never observed" - Python uses
         // this as the sentinel and falls back to stats.txt::numInsts.
         // We emit them always, even when fimInit/ExitAddr were 0, so
@@ -1278,17 +1264,17 @@ FIMController::injectUltraFault()
 {
     UltraInjector::InjectionResult result;
 
-    // Phase-1.3b: one attempt per run. The commit-probe keeps firing
+    // One attempt per run. The commit-probe keeps firing
     // after a failed injection (committedInsts stays >= target and
     // `injected` is only set on success), so without this guard every
     // remaining instruction re-scans micro-arch state and re-warns --
-    // an O(n) retry storm observed live with the TLB target.
+    // an O(n) retry storm (seen with the TLB target).
     if (ultraAttempted) {
         return;
     }
     ultraAttempted = true;
 
-    // Phase-1.3b: derive the physical-address width for targets whose
+    // Derive the physical-address width for targets whose
     // sane flip range depends on it (TLB PPNs). Cache-tag targets
     // self-derive their width via extractTag(). Falls back to 48 bits
     // when no memory handle exists (flagged in reports).
@@ -1306,7 +1292,7 @@ FIMController::injectUltraFault()
     } else if (faultType == "rename_map") {
         auto *o3cpu = dynamic_cast<o3::CPU*>(cpu);
         fatal_if(!o3cpu, "rename_map injection requires DerivO3CPU");
-        // Phase-1.3b (audit B5): targetName "x0!" is the explicit
+        // TargetName "x0!" is the explicit
         // opt-in that allows corrupting x0's mapping; plain "x0" (and
         // the random draw, which now starts at x1) refuses.
         bool allow_x0 = false;
@@ -1326,7 +1312,7 @@ FIMController::injectUltraFault()
         result = UltraInjector::injectCacheTag(targetCache, faultMask);
 
     } else if (faultType == "cache_tag_parity") {
-        // Phase-13f: silicon-faithful tag-array parity injection.
+        // Silicon-faithful tag-array parity injection.
         // Registers a shadow-map entry; BaseTags::findBlock applies
         // the parity verdict on the next lookup.
         fatal_if(!targetCache, "cache_tag_parity requires target_cache");
@@ -1603,14 +1589,14 @@ FIMController::dumpState() const
 
     out << "{\n";
 
-    // Phase-0.7: computation-window anchors. Emitted at the top of
+    // Computation-window anchors. Emitted at the top of
     // the dump so the Python golden-loader can read them without
     // parsing the (potentially huge) registers/variables sections.
     // UINT64_MAX sentinel = probe never fired (workload crashed or
     // anchor address not configured).
     out << "  \"fim_init_icount\": " << fimInitIcount << ",\n";
     out << "  \"fim_exit_icount\": " << fimExitIcount << ",\n";
-    // Phase-0.7c: emit gem5's stock commit counter, not the
+    // Emit gem5's stock commit counter, not the
     // injection-gated FIMController::committedInsts (which stays
     // at 0 in golden mode for the same enabled-gating reason that
     // broke the PC probe - see onInstCommitPC docblock).
@@ -1715,7 +1701,7 @@ FIMController::dumpState() const
     // Metadata
     out << "  \"metadata\": {\n";
     out << "    \"tick\": " << curTick() << ",\n";
-    // Phase-0.7c: stock CPU counter, not the injection-gated one.
+    // Stock CPU counter, not the injection-gated one.
     out << "    \"committed_instructions\": "
         << cpu->baseStats.numInsts.value() << ",\n";
     out << "    \"fault_injected\": " << (injected ? "true" : "false") << "\n";

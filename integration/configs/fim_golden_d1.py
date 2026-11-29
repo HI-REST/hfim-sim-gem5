@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
 # SPDX-License-Identifier: MIT
 
-"""Golden run of a D1 bare-metal image (hfim-core gem5_platform: d1).
+"""Golden run of a D1 bare-metal image (hfim gem5_platform: d1).
 
 With --checkpoint-dir and --checkpoint-symbol the golden runs in two
 stages in one container: stage 1 boots the image and checkpoints at the
@@ -13,7 +13,7 @@ count instructions from the same point and start from the same state.
 Stage 2 records the window (fim_init/fim_exit, or --window-start/
 --window-end) in the state dump, applies the --poke writes, stops after
 --stop-after-lines UART lines, and writes the UART text, minus the
---uart-drop-column columns, to <outdir>/simout: the output hfim-core
+--uart-drop-column columns, to <outdir>/simout: the output hfim
 compares.
 """
 

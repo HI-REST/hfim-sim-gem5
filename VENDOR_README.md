@@ -1,104 +1,120 @@
-# vendor/
+# Vendored source
 
-Third-party source we own. Each subdirectory is a flattened (no `.git`)
-snapshot of an upstream fork we depend on. We chose to vendor rather
-than submodule because the upstreams are unmaintained (OMA-NVM /
-TU-Dortmund forks last touched 2023-2024) and we'd rather carry the
-weight than risk the source disappearing.
-
-## Layout
+Two upstream trees sit at the root of this repository as plain files
+(no `.git`, no submodule):
 
 ```
-vendor/
-├── README.md                ← this file
-├── .gitignore               ← excludes build/, __pycache__/, *.pyc, *.bak, *.orig
-├── nv-gem5/                 ← gem5 v23.0 fork with NVMain integration hooks + bitflip framework
-└── nv-NVmain/               ← NVMain 2.0 fork with TU-Dortmund bitflip extensions
+gem5/      nv-gem5: gem5 v23.0 with NVMain hooks and the bitflip framework
+nvmain/    nv-NVmain: NVMain 2.0 with the bitflip and endurance extensions
 ```
 
-The two folders are kept separate because they ARE two distinct
-upstreams with independent release cadences. gem5's SConstruct can
-mount NVMain as an external via `EXTRAS=$(pwd)/vendor/nv-NVmain`, which
-is how the deployment server builds today.
+They are vendored rather than referenced because both upstreams are
+research forks that are no longer maintained, and HFIM edits them in
+place (listed below). Their licences are in `THIRD_PARTY_NOTICES` and
+`REUSE.toml`.
 
-## Why not reorganize the internals?
+They stay two separate trees because they are two upstreams. gem5's
+SConstruct mounts NVMain as an extra, next to HFIM's SimObjects:
 
-`vendor/nv-gem5/ext/` looks like it should be moveable - it contains
-dramsim3, mcpat, systemc, googletest, pybind11, etc. **Don't move it.**
-gem5's own build system (SConscripts throughout the tree) reaches into
-`ext/` by hardcoded relative path. Flattening or renaming breaks
-hundreds of upstream build files for no real benefit. The layout
-inside each subdirectory is locked by that subdirectory's own build
-system; only the layout BETWEEN `nv-gem5/` and `nv-NVmain/` is ours
-to choose, and "two siblings under vendor/" is the cleanest expression.
+    EXTRAS=<repo>/integration/simobjects-fim/fim:<repo>/nvmain
+
+`install.sh` and the `Dockerfile` pass exactly that. Do not reorganise
+the inside of either tree: gem5's SConscripts reach into `gem5/ext/` and
+across `gem5/src/` by fixed relative paths.
 
 ## Provenance
 
-| Component | Upstream | Vendored commit | Notes |
-|-----------|----------|------------------|-------|
-| nv-gem5   | https://github.com/OMA-NVM/nv-gem5 | af00e94a "FIM: friend declarations + accessors for fault injection" | gem5 v23.0 fork; carries NVMain interface + bitflip=1 build flag |
-| nv-NVmain | https://github.com/OMA-NVM/nv-NVmain | 05b0e36 "Anonymized bitflip config." | NVMain 2.0 fork with the bitflip / endurance extensions |
+| Tree | Upstream | Base | Notes |
+|---|---|---|---|
+| `gem5/` | https://github.com/OMA-NVM/nv-gem5 | `b26f843` ("Anonymized bitflip") | gem5 v23.0; the bitflip framework is built with `bitflip=1` |
+| `nvmain/` | https://github.com/OMA-NVM/nv-NVmain | `05b0e36` ("Anonymized bitflip config.") | NVMain 2.0 |
 
-If upstream ever resurrects and ships fixes, the refresh procedure is:
+DRAMsim3 is not vendored: `install.sh` clones it into
+`gem5/ext/dramsim3/DRAMsim3/` at a pinned commit (`DRAMSIM3_COMMIT`,
+default `2981759`).
 
-```
-# 1. Pull upstream into a scratch directory
-git clone https://github.com/OMA-NVM/nv-gem5 /tmp/nv-gem5-upstream
+## HFIM's edits in `gem5/`
 
-# 2. Diff against our vendored copy
-diff -ruN vendor/nv-gem5 /tmp/nv-gem5-upstream | less
+None of these is upstream. A refresh from upstream must keep them.
 
-# 3. Merge any wanted changes manually, preserving OUR in-tree edits
-#    (the mem_ctrl null-guards in particular - see below)
+- **`src/mem/mem_ctrl.cc`: null guards around the bitflip tracer.**
+  The constructor initialises `tracer(nullptr)`, the exit callback
+  destroys the tracer only when there is one, the four
+  `tracer->SetNextAccess(...)` calls are guarded by `if (tracer)`, and
+  the config file is parsed only when `configPath` is set. Without them
+  a campaign that does not configure the tracer (most of them)
+  segfaults at tick 0. The guarded member exists only under
+  `TU_DORTMUND`, which gem5's SConstruct defines only with `bitflip=1`;
+  that is why every build passes `bitflip=1`.
+- **Friend declarations and accessors for the injectors.**
+  `friend class gem5::UltraInjector;` in `src/arch/riscv/tlb.hh`,
+  `src/cpu/o3/{cpu,fetch,lsq,lsq_unit,regfile,rob}.hh`,
+  `src/cpu/pred/{bpred_unit,ras}.hh` and
+  `src/mem/cache/tags/tagged_entry.hh`, and `BaseCache::getTags()` in
+  `src/mem/cache/base.hh`, so the injector in
+  `integration/simobjects-fim/fim/` reaches the TLB, the physical
+  register file, ROB, LSQ, branch predictor, return address stack and
+  cache tags.
+- **Cache ECC model (`src/mem/cache/base.{cc,hh}`).** A shadow map of
+  injected faults per block (`FimEccFaultRecord`, `fimEccFaultMap`),
+  filled by `registerFimEccFault()` and consulted on every read path
+  (`applyFimEccDecode()`), scrubbed on writes
+  (`handleFimEccWriteScrub()`), reported on eviction
+  (`handleFimEccEviction()`) and drained at the end of a run
+  (`fimDrainEccFaults()`); `fimGetBlockAddr()` exposes a block's
+  address.
+- **Tag-array parity (`src/mem/cache/tags/base.{cc,hh}`).** Tag faults
+  registered by set and way (`registerFimTagFault()`), applied when a
+  lookup reads the stored tag, and drained at the end of a run
+  (`fimDrainTagFaults()`).
+- **Ruby hook (`src/mem/ruby/system/RubySystem.hh`).**
+  `getControllers()` returns the registered controllers read-only, so
+  the injector can reach their TBEs and message buffers.
+- **Ruby build variant (`build_opts/RISCV_MESI_Two_Level`).** RISC-V
+  with the MESI Two Level protocol, the second binary this package
+  builds.
+- **T-Head instruction decoding (`src/arch/riscv/isa/`).** The
+  XTheadMemIdx and XTheadMemPair loads and stores
+  (`formats/thead.isa`, with entries in `decoder.isa`, `bitfields.isa`,
+  `operands.isa` and `formats/formats.isa`), and XTheadCmo and
+  XTheadSync, which decode as ordered no-ops: they change no
+  architectural state and do not flush gem5's caches.
+- **XuanTie C906 and Allwinner D1 full-system support.** The C906
+  vendor CSRs (`mxstatus`, `mhcr`, `mcor`, `mccr2`, `mhint`, `mrmr`,
+  `mrvbr`, `mcounterwen`, and `sxstatus`/`shcr` as views of
+  `mxstatus`/`mhcr`) as plain storage (`src/arch/riscv/regs/misc.hh`,
+  `src/arch/riscv/isa.cc`), and the D1 peripherals a bare-metal image
+  touches to boot and print (`src/dev/riscv/AllwinnerD1.py`,
+  `allwinner_d1.{cc,hh}`, `SConscript`): the platform, the UART with
+  its 4-byte register stride, and register files for the CCU, GPIO,
+  watchdog and PLIC windows.
 
-# 4. Re-record the upstream commit in the table above
-```
+## HFIM's edits in `nvmain/`
 
-## In-tree edits we carry on top of upstream
+- **NVM-resident tag store (`Simulators/gem5/NVMainMemory.py`,
+  `nvmain_mem.{cc,hh}`, and a read-only accessor in `NVM/nvmain.h`).**
+  A shadow of the tags a cache in front of NVMain would keep in the
+  NVM, with coherence states, dirty writebacks and wear counters per
+  set; the `nvm_tags` fault target injects into it, and a faulted
+  writeback is dropped so that a later read sees stale data.
+- **Addresses (`Simulators/gem5/nvmain_mem.cc`).** NVMain sees each
+  address relative to the base of the range gem5 assigned to it, not
+  after a hardcoded per-ISA offset, which is wrong on RISC-V, where gem5
+  places memory near zero.
+- **Fault correction model (`FaultModels/`, `src/Params.{cpp,h}`,
+  `src/SubArray.{cpp,h}`, `src/SConscript`).** An optional `FaultModel`
+  (ECP, error-correcting pointers, implemented on top of the upstream
+  stub, with its factory) that the subarray consults on every read; `NullFaultModel` by default, and
+  `src/SConscript` builds `src/FaultModel.cpp`.
+- **Build (`SConscript`).** The repository root is on the include path
+  so the gem5 glue code builds as an extra.
 
-These are NOT in upstream; we own them as direct edits to vendored
-source. If you refresh from upstream, re-apply.
+## Refreshing from upstream
 
-### vendor/nv-gem5/src/mem/mem_ctrl.cc
-
-Five TU_DORTMUND-related null-guards (phase-0.6c + phase-1.5b).
-Search the file for "if (tracer)" and "if (!configPath.empty()"
-to find all five sites. Without these the deployed binary
-segfaults at tick 0 under TimingSimpleCPU on any campaign that
-doesn't configure NVMain - which is most of them.
-
-The `tracer(nullptr)` constructor initialiser (line 89) is
-also load-bearing - it's the only thing that makes the
-null-guards meaningful. Without it tracer is uninitialised
-garbage and the guards pass through garbage values.
-
-History: these were originally two .patch files under
-`scripts/server-side/patches/` before the vendor commit
-`d048f83` retired the patch convention. The commit message
-on `d048f83` has the full narrative.
-
-## Deploying vendored source to the build server
-
-The server's nv-gem5 source tree at `~/nv-gem5/` is
-downstream of `vendor/nv-gem5/` in this repo. To push edits:
-
-```
-# Sync one file
-scp vendor/nv-gem5/src/mem/mem_ctrl.cc \
-    <user>@<server>:~/nv-gem5/src/mem/mem_ctrl.cc
-
-# Sync the whole vendor (rare - only when refreshing from upstream)
-rsync -av --exclude='build/' vendor/nv-gem5/ \
-    <user>@<server>:~/nv-gem5/
-
-# Then rebuild
-ssh <user>@<server> 'bash /opt/fim/scripts/server-side/build-gem5-nvmain.sh'
-```
-
-The phase-0.6d binary-probe gate (`plans/phases/phase-0.6d-patch-
-application-gate/verify.sh`) confirms the deployed binary carries
-the null-guards by looking for state_dump.json emission on a
-register/memory campaign. If that gate goes red after a sync,
-either the sync didn't land or scons didn't pick up the changed
-file - check `ls -la ~/nv-gem5/build/RISCV/mem/mem_ctrl.o`
-timestamps.
+1. Clone the upstream fork into a scratch directory.
+2. Diff it against `gem5/` (or `nvmain/`).
+3. Merge the wanted changes by hand, keeping every edit listed above.
+4. Record the new base commit in the provenance table.
+5. Rebuild both variants (`./build.sh`, or `./install.sh` natively) and
+   run a register, a memory and a cache campaign: each must give masked
+   and sdc outcomes, not all crash.

@@ -46,7 +46,7 @@
 #include "SimInterface/Gem5Interface/Gem5Interface.h"
 #include "Utils/HookFactory.h"
 
-// FIM phase-14c INC-1
+// FIM
 #include <algorithm>
 #include "base/logging.hh"
 #include "sim/sim_exit.hh"
@@ -93,7 +93,7 @@ NVMainMemory::NVMainMemory(const Params *p)
     m_nvmainPtr = NULL;
     m_nacked_requests = false;
 
-    // FIM phase-14c INC-1/2: NVM-resident tag store.
+    // FIM: NVM-resident tag store.
     tagHits = tagMisses = tagInstalls = 0;
     tagEvictions = tagDirtyEvictions = 0;
     tagInstallS = tagInstallM = tagUpgradesSM = 0;
@@ -159,7 +159,7 @@ NVMainMemory::NVMainMemory(const Params *p)
 }
 
 NVMainMemory::~NVMainMemory() {
-    // FIM phase-14c INC-1: safety net -- gem5 SE teardown is known to
+    // FIM: safety net -- gem5 SE teardown is known to
     // segfault before exit callbacks run (see fim_inject.py notes), so
     // flush the tag-store counters here too. DumpTagStore is idempotent.
     DumpTagStore();
@@ -237,9 +237,8 @@ void NVMainMemory::init() {
 
         masterInstance->allInstances.push_back(this);
     } else {
-        // Phase-14a G3: allInstances is the authoritative multi-instance
-        // registry (the retry path iterates it). The old single
-        // otherInstance pointer was write-only and lossy; removed.
+        // FIM: allInstances is the authoritative multi-instance
+        // registry (the retry path iterates it).
         masterInstance->allInstances.push_back(this);
     }
 }
@@ -258,7 +257,7 @@ void NVMainMemory::startup() {
 
     lastWakeup = curTick();
 
-    // FIM phase-14c INC-1: dump tag-store counters when the simulation
+    // FIM: dump tag-store counters when the simulation
     // exits. Output path precedence: explicit Param, else next to the
     // NVMain StatsFile (which fim_system._build_mem_ctrl already points
     // into gem5's outdir), else CWD.
@@ -277,7 +276,7 @@ void NVMainMemory::startup() {
     }
 }
 
-/* FIM phase-14c INC-1 ----------------------------------------------
+/* FIM: NVM-resident tag store -----------------------------------
  * Mirror one directory-level access into the NVM-resident tag store.
  * Line-granular; data payload is not stored (tag occupancy is what
  * matters for wear/fault studies). Counters are pure observation --
@@ -348,8 +347,8 @@ NVMainMemory::RecordTagAccess(gem5::PacketPtr pkt)
 bool
 NVMainMemory::NvmTagShouldDropWrite(gem5::PacketPtr pkt)
 {
-    // Legacy per-line predicate retained for ABI compat; the active
-    // INC-3 path uses inc3DropPkt matching in RequestComplete.
+    // Per-line predicate kept for ABI compatibility; the writeback
+    // drop uses inc3DropPkt matching in RequestComplete.
     (void)pkt;
     return false;
 }
@@ -606,7 +605,7 @@ Tick NVMainMemory::MemoryPort::recvAtomic(PacketPtr pkt) {
     if (memory.lat_var != 0)
         latency += random_mt.random<Tick>(0, memory.lat_var);
 
-    // FIM phase-14c INC-1: observe atomic-mode traffic too.
+    // FIM: observe atomic-mode traffic too.
     memory.RecordTagAccess(pkt);
 
     /*
@@ -761,7 +760,7 @@ bool NVMainMemory::MemoryPort::recvTimingReq(PacketPtr pkt) {
  * Unsure how to verify. How to proceed?
  */
 
-/* FIM phase-14a: implements the TODO above instead of guessing per-ISA
+/* FIM: implements the TODO above instead of guessing per-ISA
  * constants. Each instance already knows the address range gem5 assigned
  * it, so the offset that makes NVMain see device-relative addresses is
  * simply that range's base.
@@ -774,7 +773,7 @@ bool NVMainMemory::MemoryPort::recvTimingReq(PacketPtr pkt) {
  * The old code was wrong for RISC-V. gem5 places SE-mode physical
  * addresses near zero and Ruby.py builds its ranges from 0x0, so
  * `paddr - 0x8000_0000` underflowed: a request for 0x440 reached NVMain
- * as 0xffffffff80000440 (verified against nvmain.nvt, 2026-07-31). The
+ * as 0xffffffff80000440 (verified against nvmain.nvt). The
  * decode still produced a bank, which is why this went unnoticed.
  *
  * It was also wrong for any configuration with more than one instance:
@@ -857,9 +856,9 @@ bool NVMainMemory::MemoryPort::recvTimingReq(PacketPtr pkt) {
         memory.masterInstance->m_request_map.insert(std::pair<NVMainRequest *, NVMainMemoryRequest *>(request, memRequest));
         memory.m_requests_outstanding++;
 
-        // FIM phase-14c: record exactly once per ACCEPTED issue (post-
-        // IsIssuable, so queue-full retries no longer double-count), but
-        // BEFORE the synchronous write early-response below: the INC-3
+        // FIM: record exactly once per ACCEPTED issue (post-
+        // IsIssuable, so queue-full retries do not double-count), but
+        // BEFORE the synchronous write early-response below: the writeback
         // drop latch captures its victim packet inside RecordTagAccess,
         // and RequestComplete performs the matching check. Capture must
         // precede check or the drop can never fire on the write path.
@@ -978,7 +977,7 @@ bool NVMainMemory::RequestComplete(NVM::NVMainRequest *req) {
 
         if (memRequest->packet) {
             respond = memRequest->packet->needsResponse();
-            // FIM phase-14c INC-3: functional writeback gate. A faulted
+            // FIM: functional writeback gate. A faulted
             // shadow state (M flipped to S) makes this dirty writeback
             // "redundantly eliminated" -- the backing store keeps the
             // OLD bytes, so every later read of that line returns stale
