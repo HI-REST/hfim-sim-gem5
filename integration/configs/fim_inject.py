@@ -133,6 +133,9 @@ def parse_args():
                              "FIMController Param fields)")
     parser.add_argument("--cache-byte", type=int, default=-1,
                         help="Target byte within the line (-1 = random)")
+    parser.add_argument("--cache-valid-pick", type=int, default=-1,
+                        help="With no set/way: the valid line to hit, modulo "
+                             "the valid count (-1 = random)")
 
     return parser.parse_args()
 
@@ -202,6 +205,7 @@ def main():
         cache_set=args.cache_set,
         cache_way=args.cache_way,
         cache_byte=args.cache_byte,
+        cache_valid_pick=args.cache_valid_pick,
         target_name=args.fault_target,
         fault_mask=args.fault_mask,
         fault_model=args.fault_model,

@@ -45,6 +45,11 @@ class FIMController(ProbeListenerObject):
         "Physical address whose cache line to inject into (0 = unused)")
     cache_byte = Param.Int(-1,
         "Byte offset inside the line to flip (-1 = random)")
+    # A fault conditioned on a line that holds data: with no set/way/addr,
+    # the line is valid line number cache_valid_pick modulo the number of
+    # valid lines at the injection, so the campaign seed draws it.
+    cache_valid_pick = Param.Int(-1,
+        "Pick among the valid lines, modulo their count (-1 = random)")
     memory = Param.AbstractMemory(NULL,
         "Memory controller for memory injection")
     # Ruby coherence: when set, ruby_{mshr,tbe,directory,
