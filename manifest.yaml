@@ -61,6 +61,9 @@ configs:                   # gem5 config scripts, relative to this repo
 runtime:
   docker:
     image: hfim-sim-gem5:23.2.0
+    prebuilt:
+      ref: ghcr.io/hi-rest/hfim-sim-gem5@sha256:874ccc94daa69abab5ca57d31899a33d59ff397144ed68cb98c3570f907669dc
+      platforms: [linux/amd64, linux/arm64]
     binary:
       gem5: /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt
       gem5-ruby: /opt/hfim-sim-gem5/gem5/build/RISCV_MESI_Two_Level/gem5.opt
