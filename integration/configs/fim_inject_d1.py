@@ -36,6 +36,7 @@ def main():
     parser.add_argument("--cache-set", type=int, default=-1)
     parser.add_argument("--cache-way", type=int, default=-1)
     parser.add_argument("--cache-byte", type=int, default=-1)
+    parser.add_argument("--cache-valid-pick", type=int, default=-1)
     parser.add_argument("--cache-ecc", action="store_true")
     parser.add_argument("--cache-ecc-scope", default="data")
     parser.add_argument("--check-bit-fault", action="store_true")
@@ -76,6 +77,7 @@ def main():
         cache_set=args.cache_set,
         cache_way=args.cache_way,
         cache_byte=args.cache_byte,
+        cache_valid_pick=args.cache_valid_pick,
         cache_ecc_enabled=args.cache_ecc,
         cache_ecc_scope=args.cache_ecc_scope,
         check_bit_fault=args.check_bit_fault,

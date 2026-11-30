@@ -59,6 +59,8 @@ class FIMController : public ProbeListenerObject
     // explicit line by physical address (0 = unused) and byte (-1 = random)
     const Addr cacheAddr;
     const int cacheByte;
+    // valid line to pick, modulo the valid count (-1 = random)
+    const int cacheValidPick;
 
     /* ---- Fault parameters ---- */
     const std::string faultType;

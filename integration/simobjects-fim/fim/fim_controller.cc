@@ -111,6 +111,7 @@ FIMController::FIMController(const Params &p)
       cacheWay(p.cache_way),
       cacheAddr(p.cache_addr),
       cacheByte(p.cache_byte),
+      cacheValidPick(p.cache_valid_pick),
       faultType(p.fault_type),
       targetName(p.target_name),
       faultMask(p.fault_mask),
@@ -825,6 +826,8 @@ FIMController::injectCacheFault()
     random_mt.init(static_cast<uint32_t>(injectAtInstruction));
 
     CacheBlk *targetBlk = nullptr;
+    // Lines valid at the injection, when the line was picked among them.
+    size_t validCount = 0, lineCount = 0;
     if (cacheAddr != 0) {
         // The line holding this physical address, if the cache has it.
         targetBlk = cacheTags->findBlock(cacheAddr, false);
@@ -873,6 +876,7 @@ FIMController::injectCacheFault()
         // Collect pointers to all valid blocks
         std::vector<CacheBlk*> validBlocks;
         cacheTags->forEachBlk([&](CacheBlk &blk) {
+            lineCount++;
             if (blk.isValid()) {
                 validBlocks.push_back(&blk);
             }
@@ -883,9 +887,17 @@ FIMController::injectCacheFault()
             return;
         }
 
-        // Select random valid block
-        targetBlk = validBlocks[
-            random_mt.random<int>(0, validBlocks.size() - 1)];
+        // The campaign's pick, else a draw. forEachBlk walks the array in
+        // the same order every time, so the pick names the same line for
+        // the same cache state.
+        validCount = validBlocks.size();
+        size_t idx = cacheValidPick >= 0
+            ? static_cast<size_t>(cacheValidPick) % validCount
+            : static_cast<size_t>(
+                  random_mt.random<int>(0, validCount - 1));
+        targetBlk = validBlocks[idx];
+        inform("FIM cache valid-line pick %d of %d valid lines inst=%d",
+               (int)idx, (int)validCount, committedInsts);
     }
 
     if (!targetBlk->data) {
@@ -945,7 +957,11 @@ FIMController::injectCacheFault()
         stats.tickAtInjection = curTick();
         writeReport("cache[set=" + std::to_string(targetBlk->getSet()) +
                     ",way=" + std::to_string(targetBlk->getWay()) +
-                    ",off=" + std::to_string(offset) + "]",
+                    ",off=" + std::to_string(offset) +
+                    (validCount
+                        ? ",valid=" + std::to_string(validCount) + "/" +
+                          std::to_string(lineCount)
+                        : std::string()) + "]",
                     original, (uint64_t)(original ^ mask));
         return;
     }
