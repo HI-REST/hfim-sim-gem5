@@ -119,7 +119,7 @@ Consequences:
 | `--max-ticks` | timeout |
 | wall-clock timeout (`timeout: auto`) | timeout |
 | any other end before fim_exit (printed `abort (<cause>)`) | crash |
-| MinorCPU `fatal: Received error response packet` after the fault (a load or store nothing answers) | timeout |
+| after the fault, MinorCPU `fatal: Received error response packet` or the cache assertion `!is_error` (an access nothing answers) | timeout |
 | any other gem5 abort (panic/fatal) | crash |
 | a timeout before the fault was written (no injection report) | infrastructure_failure |
 
@@ -254,6 +254,52 @@ hfim (core):
   `classifier.override_outcome_for_resident_cache_fault`, applied with the
   other outcome overrides (also by the sampling stop check), only for a
   full-system platform's cache target.
+
+## Validation (12 Dec 2026)
+
+Server workspace `~/cna-sizes-20261209/single-run-20261209/gem5-d1-single-run-20261212`,
+image `hfim-sim-gem5:23.3.0` (local build), core branch `d1/single-run-cache`,
+100 injections per campaign (`val_cache_l1*.yaml`: the full rule with the
+cap and `min_injections` at 100, so each stops at `cap_reached`), 2 workers,
+`nice 19`. Classes as recorded at run time; "now" applies the final rule
+that counts an error-response abort after the fault as a timeout.
+
+Goldens (boot from reset): both images reach `fim_exit` with a0 = 0 and
+`result` equal to `expected-result.json` (4096 int64). Windows:
+TMR `[316776, 6211680]`, DWR `[217739, 4220082]`.
+
+| run | masked | latent_clean | sdc | detected | crash | timeout | s/inj |
+|---|---|---|---|---|---|---|---|
+| TMR L1D, fim_init checkpoint | 98 | 0 | 2 | 0 | 0 | 0 | 24.0 |
+| TMR L1I, fim_init checkpoint | 0 | 83 | 8 | 0 | 9 (now 1 + 8 timeout) | 0 | 21.4 |
+| TMR L1D, from reset | 96 | 2 | 2 | 0 | 0 | 0 | 26.7 |
+| TMR L1I, from reset | 0 | 90 | 3 | 0 | 4 (now 0) | 3 (now 7) | 29.5 |
+| DWR L1D, from reset | 92 | 0 | 1 | 7 | 0 | 0 | 21.9 |
+| DWR L1I, from reset | 0 | 92 | 2 | 4 | 1 (now 0) | 1 (now 2) | 22.1 |
+
+s/inj is the wall time of one run with 2 in parallel on a host at load 50
+to 70 of 64 cores. `hfim sampling combine` on the L1D + L1I pair from
+reset: TMR SDC 2.5% [1.1, 5.7], DWR 1.5% [0.5, 4.3] (Wilson, zones weighted
+by size).
+
+Checks:
+- A flip in a dirty `result` line is an SDC: TMR L1D from reset rows 19
+  and 25 (`result[1437]`, `result[3567]`), DWR L1D row 30 (`result[3707]`,
+  bit 40), all dirty at the injection.
+- Equivalence with a continuous run: the campaign's own injection command
+  with the fault moved past the window ends at the golden's tick
+  (73075307000), instruction counts, a0 and `result` bytes
+  (`tools/noop_vs_golden.sh`). The fault is written from the C++ commit
+  probe; no drain, fork or checkpoint lies between reset and the instant.
+- The L1 at the window: 503 dirty L1D lines from reset, 1 after the
+  fim_init restore (`tools/cache_at_window.sh`). Paired on the same faults
+  (same seed, instant offset 316776 on all 100), TMR L1D outcomes differ in
+  4 of 100 and L1I in 25 of 100; the restored L1D held as few as 89 valid
+  lines, the L1D from reset always 512.
+- The parallel path forwards the cell: the worker commands carry
+  `--cache-byte` and `--cache-valid-pick`.
+- Timeouts from reset are hangs: the three TMR L1I wall-cap timeouts were
+  still committing at 1.5x to 2.7x the golden's simulated time.
 
 ## Open points
 
