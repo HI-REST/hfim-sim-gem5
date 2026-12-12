@@ -82,3 +82,14 @@ def test_a_single_run_reads_through_the_l1d(board):
     d1_run_args.arm_single_run(fim, system, _single_run_args(), {})
     assert fim.observe_cache is l1d
 
+
+def test_the_exit_record_is_on_disk_before_gem5_tears_down(board, tmp_path,
+                                                          monkeypatch):
+    log = tmp_path / "gem5_stdout.log"
+    with open(log, "w", buffering=1 << 16) as out:
+        monkeypatch.setattr(sys, "stdout", out)
+        board.report_exit("fim_exit", 1234)
+        on_disk = log.read_text()          # what a teardown crash leaves
+        monkeypatch.undo()
+    assert "FIM_EXIT_CAUSE: fim_exit" in on_disk
+    assert "FIM_TOTAL_INSTRUCTIONS: 1234" in on_disk
