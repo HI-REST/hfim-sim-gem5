@@ -214,7 +214,7 @@ def build_system_from_spec(spec_path: str, cmd: str, mem_override: str = None, a
 
     # Workload (SE mode), the same on every host (fim_system.benchmark_process)
     from fim_system import benchmark_process
-    process, exe = benchmark_process(cmd)
+    process, exe = benchmark_process(cmd, bool(getattr(args, "guest_output", False)))
     system.cpu.workload = process
     system.cpu.createThreads()
     system.workload = SEWorkload.init_compatible(exe)

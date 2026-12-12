@@ -35,10 +35,12 @@ protocol: `build/RISCV/gem5.opt` for classic caches (backend `gem5`) and
 `build/RISCV_MESI_Two_Level/gem5.opt` for Ruby MESI (backend
 `gem5-ruby`).
 
-In syscall-emulation mode the program's stdout and stderr go to
-`guest_stdout.txt` and `guest_stderr.txt` in gem5's outdir (the
-manifest's `guest_output`, since 23.5.0), not to gem5's console, which
-keeps gem5's banner, the config script's lines and gem5's diagnostics.
+In syscall-emulation mode, with `--guest-output`, the program's stdout
+and stderr go to `guest_stdout.txt` and `guest_stderr.txt` in gem5's
+outdir (the manifest's `guest_output`, since 23.5.0), not to gem5's
+console, which keeps gem5's banner, the config script's lines and gem5's
+diagnostics. Without the option the program writes into the console, as
+in 23.4.0, so a core that does not pass it reads what it always read.
 
 ## Contributing
 
