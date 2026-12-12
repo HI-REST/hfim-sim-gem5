@@ -29,9 +29,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from d1_board import (build_d1_system, cache_of, drop_columns, elf_symbols,
                       fail, parse_pokes, run, single_run_cause,
                       symbol_addr)
-from d1_run_args import (checkpoint_present, exit_pc, opens_at_checkpoint,
-                         parse_observable_vars, refuse_line_stop_in_single_run,
-                         run_parser)
+from d1_run_args import (arm_single_run, checkpoint_present,
+                         refuse_line_stop_in_single_run, run_parser)
 
 
 def main():
@@ -120,14 +119,7 @@ def main():
         fim.target_cache = cache
         fim.cache_ecc_policy = getattr(args, "cache_ecc_policy_" + level, "")
     if args.stop_at_fim_exit:
-        fim.fim_exit_addr = fim.exit_at_pc = exit_pc(args, symbols)
-        fim.window_open_at_start = opens_at_checkpoint(args, symbols)
-        obs_addrs, obs_sizes, obs_names = parse_observable_vars(
-            args.observable_vars)
-        fim.observable_addrs = obs_addrs
-        fim.observable_sizes = obs_sizes
-        fim.observable_names = obs_names
-        fim.observe_cache = cache_of(system, "l1d")
+        arm_single_run(fim, system, args, symbols)
     system.fault_injector = fim
     if args.max_insts:
         system.cpu.max_insts_any_thread = args.max_insts

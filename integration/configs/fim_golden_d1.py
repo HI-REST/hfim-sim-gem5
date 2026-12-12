@@ -31,11 +31,10 @@ import m5
 from m5.objects import *
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from d1_board import (build_d1_system, cache_of, drop_columns, elf_symbols,
+from d1_board import (build_d1_system, drop_columns, elf_symbols,
                       parse_pokes, run, symbol_addr)
-from d1_run_args import (checkpoint_present, exit_pc, opens_at_checkpoint,
-                         parse_observable_vars, refuse_line_stop_in_single_run,
-                         run_parser)
+from d1_run_args import (arm_single_run, checkpoint_present,
+                         refuse_line_stop_in_single_run, run_parser)
 from d1_board import CAUSE_FIM_EXIT, fail
 
 
@@ -69,14 +68,7 @@ def main():
         fim.poke_values, fim.poke_sizes = values, sizes
         fim.state_dump_file = args.state_dump
         if args.stop_at_fim_exit:
-            fim.fim_exit_addr = fim.exit_at_pc = exit_pc(args, symbols)
-            fim.window_open_at_start = opens_at_checkpoint(args, symbols)
-            obs_addrs, obs_sizes, obs_names = parse_observable_vars(
-                args.observable_vars)
-            fim.observable_addrs = obs_addrs
-            fim.observable_sizes = obs_sizes
-            fim.observable_names = obs_names
-            fim.observe_cache = cache_of(system, "l1d")
+            arm_single_run(fim, system, args, symbols)
     system.fault_injector = fim
     if args.max_insts:
         system.cpu.max_insts_any_thread = args.max_insts
