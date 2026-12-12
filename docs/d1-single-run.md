@@ -327,6 +327,37 @@ Checks:
 - Timeouts from reset are hangs: the three TMR L1I wall-cap timeouts were
   still committing at 1.5x to 2.7x the golden's simulated time.
 
+### Round 2 (12 Dec 2026, review fixes)
+
+Image `hfim-sim-gem5:23.3.0` rebuilt from the round-2 sources (the
+round-1 image is kept as `23.3.0-r1`), core branch at its round-2 head.
+The new image made new goldens; the TMR golden's dump is taken at the
+`fim_exit` commit (`total_committed_insts` = `fim_exit_icount` = 6211680,
+while the CPU retires 6211681 before the exit event ends the run), with
+the same window, a0 = 0 and `result`.
+
+Window latch (`tools/past_exit_probe.sh`, TMR, the campaign's injection
+command with the fault moved): armed at `fim_exit_icount` + 1 or + 2, no
+fault is written and the run ends at `fim_exit` with the golden's
+`result`; armed at `fim_exit_icount` itself, the fault is written.
+
+50 flips per cell, the round-1 seeds, so every row has the round-1 row's
+instant and cell (`r2_cache_l1*.yaml`, `tools/r2_compare.py`). Outcomes of
+the same 50 rows, round 1 under the final rule vs round 2:
+
+| cell | round 1 | round 2 |
+|---|---|---|
+| TMR L1D | 46 masked, 2 latent_clean, 2 sdc | 48 masked, 2 sdc |
+| TMR L1I | 46 latent_clean, 1 sdc, 3 timeout | 46 latent_clean, 1 sdc, 3 timeout |
+| DWR L1D | 45 masked, 1 sdc, 4 detected | 45 masked, 1 sdc, 4 detected |
+| DWR L1I | 43 latent_clean, 2 sdc, 3 detected, 2 timeout | 43 latent_clean, 2 sdc, 3 detected, 2 timeout |
+
+The two TMR L1D rows that leave latent_clean (15, 27) had their line
+written after the flip (`line_written`), so they are masked under the
+write rule. No other outcome changed: the load-like read and the latch
+moved no row of these 200. Three rows round 1 recorded as crash at run
+time (error-response aborts) are timeouts in both columns.
+
 ## Open points
 
 - With `--checkpoint-symbol` at the window start (`fim_init`), the
