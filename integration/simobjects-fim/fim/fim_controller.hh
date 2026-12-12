@@ -137,6 +137,12 @@ class FIMController : public ProbeListenerObject
     /* ---- Run control on committed PCs ---- */
     const Addr exitAtPc;
     bool exitAtPcDone;
+    // Latched at the first commit of exitAtPc: the window is over, so no
+    // fault lands and nothing is observed after it. MinorCPU retires a
+    // whole commit group before the queued exit event ends the run, and
+    // the state dump is taken at the marker for the same reason.
+    bool windowClosed;
+    bool stateDumped;
     struct Poke { Addr pc; Addr addr; uint64_t value; uint8_t size; };
     std::vector<Poke> pokes;
     void applyPoke(const Poke &poke);
@@ -214,6 +220,7 @@ class FIMController : public ProbeListenerObject
     void writeReport(const std::string &targetDesc,
                      uint64_t original, uint64_t faulty) const;
     void dumpState() const;
+    void dumpStateOnce();
 
     /* ---- Statistics ---- */
     struct FIMStats : public statistics::Group

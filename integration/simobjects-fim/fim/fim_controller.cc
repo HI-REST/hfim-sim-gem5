@@ -150,6 +150,8 @@ FIMController::FIMController(const Params &p)
       fimExitA0(0),
       exitAtPc(p.exit_at_pc),
       exitAtPcDone(false),
+      windowClosed(false),
+      stateDumped(false),
       faultBlk(nullptr),
       faultBlkAddr(0),
       faultOffset(-1),
@@ -343,7 +345,7 @@ FIMController::startup()
 
     // Register exit callback for state dump
     if (!stateDumpFile.empty()) {
-        registerExitCallback([this]() { dumpState(); });
+        registerExitCallback([this]() { dumpStateOnce(); });
         DPRINTF(FIM, "Registered exit callback for state dump: %s\n",
                 stateDumpFile.c_str());
     }
@@ -387,6 +389,11 @@ FIMController::startup()
 void
 FIMController::onInstCommit(const uint64_t &val)
 {
+    // The window ended at the exit marker (exitAtPc); the instructions
+    // MinorCPU retires after it in the same commit group are outside it.
+    if (windowClosed)
+        return;
+
     // Reapply permanent fault on every instruction commit
     if (injected && permanentFault && permanentFaultState.active) {
         reapplyPermanentFault();
@@ -476,10 +483,25 @@ FIMController::onInstCommitPC(const Addr &pc)
     }
     if (exitAtPc != 0 && pc == exitAtPc && !exitAtPcDone) {
         exitAtPcDone = true;
+        // Close the window here, inside the commit group: exitSimLoopNow
+        // only queues the exit, and MinorCPU (2-wide) may retire one
+        // more instruction first. No fault lands after this commit and
+        // the state is captured now, so a later commit cannot change it.
+        windowClosed = true;
+        dumpStateOnce();
         inform("FIMController: exit_at_pc 0x%lx committed at numInsts=%lu",
                pc, now);
         exitSimLoopNow("fim_exit_at_pc");
     }
+}
+
+void
+FIMController::dumpStateOnce()
+{
+    if (stateDumped || stateDumpFile.empty())
+        return;
+    stateDumped = true;
+    dumpState();
 }
 
 void
