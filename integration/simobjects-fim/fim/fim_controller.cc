@@ -157,6 +157,8 @@ FIMController::FIMController(const Params &p)
       faultOffset(-1),
       faultByte(0),
       faultDirtyAtInj(false),
+      faultLineWritten(false),
+      faultLineListener(nullptr),
       committedInsts(0),
       injected(false),
       ultraAttempted(false),
@@ -503,6 +505,44 @@ FIMController::dumpStateOnce()
     stateDumped = true;
     dumpState();
 }
+
+/* A data update of the target cache (gem5's "Data Update" probe: a
+ * store, an atomic, a fill, a writeback into the line, an invalidation).
+ * Installed once a cache fault is written. Any update of the flipped line
+ * before the window closes means the flipped byte may have been
+ * overwritten (a store of the same value leaves no trace in the byte),
+ * so the fault is no longer reported resident: a latent class needs the
+ * evidence that the line was left untouched. This is the cache ECC
+ * shadow map's write-scrub rule (BaseCache::handleFimEccWriteScrub). */
+void
+FIMController::onCacheDataUpdate(const BaseCache::DataUpdate &update)
+{
+    if (!windowClosed && faultBlk && update.addr == faultBlkAddr)
+        faultLineWritten = true;
+}
+
+namespace
+{
+
+class CacheDataUpdateListener
+    : public ProbeListenerArgBase<BaseCache::DataUpdate>
+{
+  public:
+    CacheDataUpdateListener(FIMController *fim, ProbeManager *pm)
+        : ProbeListenerArgBase<BaseCache::DataUpdate>(pm, "Data Update"),
+          fim(fim)
+    {}
+    void
+    notify(const BaseCache::DataUpdate &update) override
+    {
+        fim->onCacheDataUpdate(update);
+    }
+
+  private:
+    FIMController *fim;
+};
+
+} // anonymous namespace
 
 void
 FIMController::applyPoke(const Poke &poke)
@@ -1013,6 +1053,11 @@ FIMController::injectCacheFault()
         faultOffset = offset;
         faultByte = targetBlk->data[offset];
         faultDirtyAtInj = dirtyAtInj;
+        faultLineWritten = false;
+        if (!faultLineListener) {
+            faultLineListener = new CacheDataUpdateListener(
+                this, targetCache->getProbeManager());
+        }
         inform("FIM cache in-place flip blkAddr=%#x set=%d way=%d "
                "offset=%d original=%#04x mask=%#04x dirty=%d inst=%d",
                blkAddr, targetBlk->getSet(), targetBlk->getWay(), offset,
@@ -1737,7 +1782,7 @@ FIMController::dumpState() const
     // array at the end of the run (same line, same tag, byte unchanged
     // since the flip), and whether that line is dirty.
     if (faultBlk) {
-        bool resident = faultBlk->isValid() &&
+        bool resident = !faultLineWritten && faultBlk->isValid() &&
             targetCache->fimGetBlockAddr(faultBlk) == faultBlkAddr &&
             faultBlk->data && faultBlk->data[faultOffset] == faultByte;
         bool dirty = resident && faultBlk->isSet(CacheBlk::DirtyBit);
@@ -1747,6 +1792,8 @@ FIMController::dumpState() const
             << ", \"way\": " << faultBlk->getWay()
             << ", \"dirty_at_injection\": "
             << (faultDirtyAtInj ? "true" : "false")
+            << ", \"line_written\": "
+            << (faultLineWritten ? "true" : "false")
             << ", \"resident\": " << (resident ? "true" : "false")
             << ", \"dirty\": " << (dirty ? "true" : "false") << "},\n";
     }
