@@ -304,16 +304,24 @@ def fail(message):
 CAUSE_FIM_EXIT = "fim_exit"
 CAUSE_HANG = "max_insts"
 CAUSE_MAX_TICKS = "max_ticks"
+CAUSE_UART_LINES = "uart_lines"
+# A single-run image stopped at the UART line limit before fim_exit: a run
+# limit, as max_insts and max_ticks are (fim_golden_d1 and fim_inject_d1
+# refuse the two stops together; this names the end if it happens anyway).
+CAUSE_MAX_UART_LINES = "max_uart_lines"
 MAX_INSTS_CAUSE = "a thread reached the max instruction count"
 
 
 def single_run_cause(cause):
     """The exit cause a --stop-at-fim-exit run prints. It ends at fim_exit
-    or at a limit (a hang: max_insts, max_ticks); anything else ended it
-    without reaching fim_exit, and is printed as an abort, which hfim-core
-    counts as a crash, so the run is never compared with the golden."""
+    or at a limit (a hang: max_insts, max_ticks, max_uart_lines); anything
+    else ended it without reaching fim_exit, and is printed as an abort,
+    which hfim-core counts as a crash, so the run is never compared with
+    the golden."""
     if cause in (CAUSE_FIM_EXIT, CAUSE_HANG, CAUSE_MAX_TICKS):
         return cause
+    if cause == CAUSE_UART_LINES:
+        return CAUSE_MAX_UART_LINES
     return "abort (%s)" % cause
 
 
@@ -367,7 +375,7 @@ def run(stop_after_lines=0, max_ticks=0, chunk_ticks=0, progress=None):
         if stop_after_lines:
             text = open(term, "rb").read() if os.path.exists(term) else b""
             if text.count(b"\n") >= stop_after_lines:
-                cause = "uart_lines"
+                cause = CAUSE_UART_LINES
                 break
     text = open(term, "rb").read() if os.path.exists(term) else b""
     if stop_after_lines:

@@ -34,12 +34,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from d1_board import (build_d1_system, drop_columns, elf_symbols,
                       parse_pokes, run, symbol_addr)
 from d1_run_args import (checkpoint_present, exit_pc, opens_at_checkpoint,
-                         parse_observable_vars, run_parser)
+                         parse_observable_vars, refuse_line_stop_in_single_run,
+                         run_parser)
 from d1_board import CAUSE_FIM_EXIT, fail
 
 
 def main():
     args = run_parser("FIM golden run on the D1 board").parse_args()
+    refuse_line_stop_in_single_run(args, "fim_golden_d1")
     if args.observable_vars and not args.stop_at_fim_exit:
         fail("fim_golden_d1: observable_outputs need "
                          "--stop-at-fim-exit on the D1 board (the variables "

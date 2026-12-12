@@ -30,7 +30,8 @@ from d1_board import (build_d1_system, cache_of, drop_columns, elf_symbols,
                       fail, parse_pokes, run, single_run_cause,
                       symbol_addr)
 from d1_run_args import (checkpoint_present, exit_pc, opens_at_checkpoint,
-                         parse_observable_vars, run_parser)
+                         parse_observable_vars, refuse_line_stop_in_single_run,
+                         run_parser)
 
 
 def main():
@@ -56,6 +57,7 @@ def main():
     parser.add_argument("--dump-cache-dirty", action="store_true")
     args = parser.parse_args()
 
+    refuse_line_stop_in_single_run(args, "fim_inject_d1")
     if args.observable_vars and not args.stop_at_fim_exit:
         fail("fim_inject_d1: observable_outputs need "
                          "--stop-at-fim-exit on the D1 board (the variables "
