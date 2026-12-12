@@ -26,6 +26,8 @@ read_through = method(fim, "readThroughCache(BaseCache *cache, Addr addr, uint8_
 residency = fim[fim.index("bool resident = !faultLineWritten"):]
 residency = residency[:residency.index(";") + 1]
 on_update = method(fim, "FIMController::onCacheDataUpdate(const BaseCache::DataUpdate &update)")
+note_write = method(fim, "FIMController::noteWriteToFaultLine(Addr addr, uint64_t size)")
+apply_poke = method(fim, "FIMController::applyPoke(const Poke &poke)")
 on_commit = method(fim, "FIMController::onInstCommit(const uint64_t &val)")
 on_pc = method(fim, "FIMController::onInstCommitPC(const Addr &pc)")
 dump_once = method(fim, "FIMController::dumpStateOnce()")
@@ -120,12 +122,26 @@ uint8_t observe(BaseCache &c) {
 }
 
 struct Count { uint64_t n = 0; uint64_t value() const { return n; } };
+struct System { unsigned cacheLineSize() const { return 64; } };
 struct Cpu {
     struct { Count numInsts; } baseStats;
+    System sys, *system = &sys;
     Cpu* getContext(int) { return this; }
     int getReg(int) const { return 0; }
 };
 namespace RiscvISA { constexpr int intRegClass[32] = {}; }
+using ThreadContext = Cpu;
+template <class T> T htole(T v) { return v; }
+// The functional write a poke makes: it lands in the line and in memory,
+// and no Data Update probe fires (BaseCache::functionalAccess).
+uint8_t *pokedLine = nullptr;
+struct PortProxy {
+    PortProxy(ThreadContext*, unsigned) {}
+    void writeBlob(Addr a, const void *p, int n) {
+        if (pokedLine && a >= 64 && a < 128)
+            std::memcpy(pokedLine + (a - 64), p, std::min<int>(n, 128 - a));
+    }
+};
 bool pendingExit = false;
 void exitSimLoopNow(const char*) { pendingExit = true; }
 struct FIMController {
@@ -143,10 +159,11 @@ struct FIMController {
     std::string stateDumpFile = "dump.json";
     int dumps = 0; uint64_t dumpedAt = 0;
     CacheBlk *faultBlk = nullptr; Addr faultBlkAddr = 64; bool faultLineWritten = false;
-    struct Poke { Addr pc; };
+    struct Poke { Addr pc; Addr addr; uint64_t value; uint8_t size; };
     std::vector<Poke> pokes;
     void reapplyPermanentFault() {}
-    void applyPoke(const Poke&) {}
+    void applyPoke(const Poke&);
+    void noteWriteToFaultLine(Addr addr, uint64_t size);
     void injectFault() { injected = true; }
     void dumpState() { dumps++; dumpedAt = cpu->baseStats.numInsts.value(); }
     void dumpStateOnce();
@@ -163,6 +180,8 @@ void COMMIT_METHOD
 void PC_METHOD
 void DUMP_ONCE
 void ON_UPDATE
+void NOTE_WRITE
+void APPLY_POKE
 
 bool at_exit(FIMController &f, BaseCache* targetCache, CacheBlk *faultBlk, Addr faultBlkAddr,
              int faultOffset, uint8_t faultByte) {
@@ -200,6 +219,28 @@ int main() {
     g.onCacheDataUpdate({128, false, {}, {}});                 // another line
     assert(!g.faultLineWritten);
 
+    // A --poke of the flipped byte with its flipped value: a functional
+    // write, which no Data Update reports.
+    blk.bytes[0] = flipped;
+    FIMController k; k.targetCache = &cache; k.faultBlk = &blk;
+    pokedLine = blk.bytes;
+    k.applyPoke({0, 64, flipped, 1});
+    r = at_exit(k, &cache, &blk, 64, 0, flipped);
+    std::printf("after a poke of the same value: line_written=%d resident=%d\n",
+                k.faultLineWritten, r);
+    assert(k.faultLineWritten && !r);
+    FIMController m; m.targetCache = &cache; m.faultBlk = &blk;
+    m.applyPoke({0, 128, 0, 8});                               // the next line
+    m.applyPoke({0, 56, 0, 8});                                // the line before
+    assert(!m.faultLineWritten);
+    m.applyPoke({0, 60, 0, 8});                                // straddles into it
+    assert(m.faultLineWritten);
+    FIMController w; w.targetCache = &cache; w.faultBlk = &blk; w.windowClosed = true;
+    w.applyPoke({0, 64, 0, 1});                                // after fim_exit
+    assert(!w.faultLineWritten);
+    pokedLine = nullptr;
+    blk.bytes[0] = 0x23;
+
     // SIM-1: the fault is armed one retirement past fim_exit.
     FIMController p;
     p.cpu->baseStats.numInsts.n = 6211679;
@@ -222,6 +263,7 @@ int main() {
 for token, value in [("MEMORY_READ", memread), ("PACKET_METHOD", packet_access),
                      ("CACHE_METHOD", cache_access), ("READ_THROUGH", read_through),
                      ("RESIDENCY", residency), ("ON_UPDATE", on_update),
+                     ("NOTE_WRITE", note_write), ("APPLY_POKE", apply_poke),
                      ("COMMIT_METHOD", on_commit), ("PC_METHOD", on_pc),
                      ("DUMP_ONCE", dump_once)]:
     src = src.replace(token, value)

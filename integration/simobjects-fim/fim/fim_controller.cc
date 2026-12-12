@@ -517,7 +517,21 @@ FIMController::dumpStateOnce()
 void
 FIMController::onCacheDataUpdate(const BaseCache::DataUpdate &update)
 {
-    if (!windowClosed && faultBlk && update.addr == faultBlkAddr)
+    noteWriteToFaultLine(update.addr, targetCache->getBlockSize());
+}
+
+/* A write of [addr, addr + size) while the window is open. If it touches
+ * the flipped line, the flip may be gone. Every writer the controller
+ * cannot see through the cache's probe reports here too: a --poke is a
+ * functional write (BaseCache::functionalAccess writes the block without
+ * updateBlockData, so no Data Update fires). */
+void
+FIMController::noteWriteToFaultLine(Addr addr, uint64_t size)
+{
+    if (windowClosed || !faultBlk || size == 0)
+        return;
+    const Addr lineEnd = faultBlkAddr + targetCache->getBlockSize();
+    if (addr < lineEnd && addr + size > faultBlkAddr)
         faultLineWritten = true;
 }
 
@@ -554,6 +568,7 @@ FIMController::applyPoke(const Poke &poke)
     PortProxy proxy(tc, cpu->system->cacheLineSize());
     uint64_t le = htole(poke.value);
     proxy.writeBlob(poke.addr, &le, poke.size);
+    noteWriteToFaultLine(poke.addr, poke.size);
 }
 
 /* ================================================================
