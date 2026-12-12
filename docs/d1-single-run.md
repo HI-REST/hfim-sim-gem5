@@ -97,8 +97,11 @@ dirty line, but forwards it past a clean line and the memory overwrites
 the bytes, so an upset in a clean resident line would read as the golden
 value. The dump therefore reads functionally first and then takes every
 byte the L1D holds in a valid line from the line itself
-(`FIMController.observe_cache`, set to the L1D by the D1 scripts). SE
-runs keep the translating proxy they had.
+(`FIMController.observe_cache`, set to the L1D by the D1 scripts). A
+board built with `--no-caches` has no L1D: memory holds every byte, and
+`observe_cache` keeps its default, no cache (`d1_run_args.arm_single_run`
+arms the stop the same way in both scripts). SE runs keep the translating
+proxy they had.
 
 The dump is taken at the first commit of `fim_exit`, inside the commit
 group: `exitSimLoopNow` only queues the exit, and the 2-wide MinorCPU can
@@ -173,7 +176,10 @@ A store of the very value the flip left would leave the byte unchanged, so
 the final byte alone cannot tell. FIMController listens to the target
 cache's `Data Update` probe once the flip is written; any update of that
 line (a store anywhere in it, an atomic, a refill, an invalidation) sets
-`line_written`, and a written line is never resident. The rule errs toward
+`line_written`, and a written line is never resident. A `--poke` into the
+line counts as a write too: it is a functional write, which changes the
+block without that probe, so `applyPoke` reports its byte range itself.
+The rule errs toward
 masked: a store to another byte of the same line also ends the latent
 class, as the cache ECC write-scrub does. hfim-core counts a dump without
 `line_written` as no evidence.
@@ -357,6 +363,18 @@ written after the flip (`line_written`), so they are masked under the
 write rule. No other outcome changed: the load-like read and the latch
 moved no row of these 200. Three rows round 1 recorded as crash at run
 time (error-response aborts) are timeouts in both columns.
+
+### Round 3 (12 Dec 2026, review fixes)
+
+- A `--poke` whose bytes touch the flipped line sets `line_written`
+  (`FIMController::noteWriteToFaultLine`, shared with the Data Update
+  listener). A poke of the flipped value left the flip reported resident.
+- `--no-caches` with `--stop-at-fim-exit` set `observe_cache` to `None`,
+  which gem5 refuses as a cache parameter at startup.
+- The scripts print `FIM_EXIT_CAUSE` through `d1_board.report_exit`, which
+  flushes it: gem5's stdout is a file and block buffered, and a teardown
+  that fails after the run lost the line. hfim-core also reads the state
+  dump's exit record when the line is missing.
 
 ## Open points
 
