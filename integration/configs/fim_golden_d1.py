@@ -31,7 +31,7 @@ import m5
 from m5.objects import *
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from d1_board import (build_d1_system, drop_columns, elf_symbols,
+from d1_board import (build_d1_system, cache_of, drop_columns, elf_symbols,
                       parse_pokes, run, symbol_addr)
 from d1_run_args import (checkpoint_present, exit_pc, opens_at_checkpoint,
                          parse_observable_vars, refuse_line_stop_in_single_run,
@@ -76,6 +76,7 @@ def main():
             fim.observable_addrs = obs_addrs
             fim.observable_sizes = obs_sizes
             fim.observable_names = obs_names
+            fim.observe_cache = cache_of(system, "l1d")
     system.fault_injector = fim
     if args.max_insts:
         system.cpu.max_insts_any_thread = args.max_insts

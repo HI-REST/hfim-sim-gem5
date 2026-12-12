@@ -127,6 +127,7 @@ def main():
         fim.observable_addrs = obs_addrs
         fim.observable_sizes = obs_sizes
         fim.observable_names = obs_names
+        fim.observe_cache = cache_of(system, "l1d")
     system.fault_injector = fim
     if args.max_insts:
         system.cpu.max_insts_any_thread = args.max_insts

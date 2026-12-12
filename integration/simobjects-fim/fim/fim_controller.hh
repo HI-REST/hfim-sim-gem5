@@ -47,6 +47,9 @@ class FIMController : public ProbeListenerObject
     /* ---- Connections ---- */
     BaseCPU *cpu;
     BaseCache *targetCache;
+    // The CPU's data cache (full system): a state dump reads an
+    // observable variable's bytes from its valid lines, as a load would.
+    BaseCache *observeCache;
     memory::AbstractMemory *mem;
     // Ruby: optional. NULL when fim_inject.py builds a
     // classic-cache system. Non-NULL when fim_inject_ruby.py wires
