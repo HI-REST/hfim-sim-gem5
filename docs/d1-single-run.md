@@ -1,6 +1,8 @@
 # D1 single-run images: cache campaigns judged by the result in memory
 
-hfim-sim-gem5 23.3.0, with hfim (core) on branch `d1/single-run-cache`.
+hfim-sim-gem5 23.5.0, with hfim (core) on branch `d1/single-run-cache`.
+This work was numbered 23.3.0 until main released 23.4.0 (`--fault-size`)
+first; the validation records below keep the image tags they ran with.
 
 ## What this is for
 
@@ -18,7 +20,7 @@ benchmark's own detection, `benchmark_detected`). The full-system D1 board
 images could not run on it: nothing stopped the run and nothing was
 compared.
 
-With 23.3.0 the D1 board runs them with the same verdicts as QEMU, so the
+With 23.5.0 the D1 board runs them with the same verdicts as QEMU, so the
 same ELF (linked at the D1 DDR base, 0x40000000) can be faulted in the
 C906 L1D and L1I under the same `sampling:` stop rule as the QEMU zones.
 
@@ -78,7 +80,7 @@ A fork-based path (one parent runs to each sorted instant and
 `m5.fork()`s the injection) would skip the shared prefix but not keep the
 state: `m5.fork()` drains the pipeline first, and the D1 register and
 cache probes show that a drain at the injection instant changes what the
-next load sees. 23.3.0 runs every injection uninterrupted from reset, the
+next load sees. 23.5.0 runs every injection uninterrupted from reset, the
 same path as the golden.
 
 The golden fails when it does not reach `fim_exit`.
@@ -143,7 +145,7 @@ Consequences:
 | a timeout before the fault was written (no injection report) | infrastructure_failure |
 
 A run that does not end at `fim_exit` is never compared with the golden:
-gem5 exits 0 and writes its stats after a limit, so before 23.3.0 such a
+gem5 exits 0 and writes its stats after a limit, so before 23.5.0 such a
 run could reach the output compare and read as masked or SDC. A timeout
 that hit before the fault landed measured nothing about the fault, so it
 is an infrastructure failure, which the sampling rule leaves out of n.
@@ -205,7 +207,7 @@ to memory. Its row is `resident: false` and stays `masked` when the result
 is right, although the wrong byte may now sit in memory (latent one level
 down). A `latent_memory` outcome would need FIMController to follow the
 writeback of the flipped line and read the memory byte at `fim_exit`; it
-is not part of 23.3.0. The SDC rate is not affected: an observable byte is
+is not part of 23.5.0. The SDC rate is not affected: an observable byte is
 read through the L1D, so a written-back flip in `result` is an SDC.
 
 ## Campaign shape (one image)
@@ -244,7 +246,7 @@ combine` reads each one's results as for a QEMU zone.
 
 ## Changes
 
-hfim-sim-gem5 23.3.0:
+hfim-sim-gem5 23.5.0:
 
 - `FIMController`: `window_open_at_start`; a0 recorded at the first commit
   of `fim_exit` (`fim_exit_a0` in the dump); the in-place cache flip kept
