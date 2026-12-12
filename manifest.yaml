@@ -72,9 +72,10 @@ configs:                   # gem5 config scripts, relative to this repo
   inject_d1: integration/configs/fim_inject_d1.py
 runtime:
   docker:
-    image: hfim-sim-gem5:23.4.0   # no prebuilt yet: the 23.2.0 image lacks
-                                   # --fault-size, so 23.4.0 builds from source
-                                   # until its own image is published
+    image: hfim-sim-gem5:23.4.0
+    prebuilt:
+      ref: ghcr.io/hi-rest/hfim-sim-gem5@sha256:3cb8f319fda7a34f5cf813d9143eab1d3237823e084620af965c188d7d5e09bb
+      platforms: [linux/amd64, linux/arm64]
     binary:
       gem5: /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt
       gem5-ruby: /opt/hfim-sim-gem5/gem5/build/RISCV_MESI_Two_Level/gem5.opt
