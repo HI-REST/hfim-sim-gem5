@@ -28,26 +28,56 @@ Campaign settings (the campaign's `gem5_args`):
 
 ```yaml
 gem5_args:
-  - --checkpoint-symbol=fim_init
   - --stop-at-fim-exit
 observable_outputs: {comparison: exact, variables: [{name: result, type: "int64_t[4096]"}]}
 hang_icount_factor: 3.0
 ```
 
-1. Golden stage 1 boots the image and checkpoints at the first commit of
-   `fim_init` (the existing `--checkpoint-symbol` mechanism).
-2. Golden stage 2 and every injection restore that checkpoint. Because
-   `fim_init` committed before the checkpoint, the window opens at
-   instruction 0 of the restored run (`window_open_at_start`, set when the
-   checkpoint symbol is the window start), so `fim_init_icount = 0`.
-3. The run stops at the first commit of `fim_exit` (`exit_at_pc`), with
-   cause `fim_exit`. The window is therefore `[0, fim_exit_icount)` of the
-   restored run, the same clock for the golden and the injections.
-4. At that stop the state dump carries:
+No `--checkpoint-symbol`: the golden and every injection boot the image
+from reset (next section says why).
+
+1. The run counts committed instructions from reset. The window opens at
+   the first commit of `fim_init` (`fim_init_icount`, from the PC probe)
+   and the core draws the fault instant in `[fim_init_icount,
+   fim_exit_icount]`, the same clock for the golden and the injections.
+2. The run stops at the first commit of `fim_exit` (`exit_at_pc`), with
+   cause `fim_exit`.
+3. At that stop the state dump carries:
    - `variables`: the bytes of each observable variable;
    - `fim_exit_a0`: a0 at the first commit of `fim_exit`, the exit code;
    - `cache_fault`: for an in-place cache flip, whether the flipped bit is
      still in the array and whether its line is dirty (below).
+
+### Why no checkpoint at fim_init
+
+gem5's classic caches keep no lines in a checkpoint: `m5.checkpoint()`
+writes the dirty lines back to memory and serializes none, so a run
+restored from it starts with empty L1 caches and every byte written before
+the checkpoint clean in memory. On the board, at `fim_init` the L1D holds
+what `init()` (and the `.bss` clearing before `main`) just wrote, dirty,
+and the L1I holds the code. A checkpoint at `fim_init` therefore faults a
+cache the board never has. Measured on COAST_mmult_64_TMR at the first
+call after `fim_init` (`tools/cache_at_window.sh` in the validation
+workspace):
+
+| path | dirty L1D lines |
+|---|---|
+| boot from reset (what the campaign runs) | 503 |
+| restore of a checkpoint at `_start` | 503 (374 the same blocks with the same data; 129 other matrix lines, kept by FIFO replacement after the restore shifted the timing) |
+| restore of a checkpoint at `fim_init` | 1 |
+
+A checkpoint before `init()` keeps the dirty-line count but not the exact
+lines, because the restore drains the pipeline and the miss order shifts.
+Booting from reset costs the instructions before the window on every
+injection (316,776 of 6,211,680 for COAST_mmult_64_TMR, about 5%), so it
+is the exact option at little cost. `--checkpoint-symbol` stays for UART
+campaigns and register faults, where the cache state does not decide the
+outcome; with it a full-system golden still requires the checkpoint.
+
+A fork-based path (one parent runs to each sorted instant and
+`m5.fork()`s the injection) would keep the warm state exactly and skip the
+shared prefix; it needs FIMController to take its fault after the fork,
+and is not part of 23.3.0.
 
 The golden fails when it does not reach `fim_exit`.
 
@@ -133,6 +163,14 @@ latent rows as failures; these campaigns use `outcome: sdc`.
 on the result, and still be in the array. It means the fault is still
 present in the cache when the run ends.
 
+A flip in a dirty line that is evicted before `fim_exit` is written back
+to memory. Its row is `resident: false` and stays `masked` when the result
+is right, although the wrong byte may now sit in memory (latent one level
+down). A `latent_memory` outcome would need FIMController to follow the
+writeback of the flipped line and read the memory byte at `fim_exit`; it
+is not part of 23.3.0. The SDC rate is not affected: an observable byte is
+read through the L1D, so a written-back flip in `result` is an SDC.
+
 ## Campaign shape (one image)
 
 `base.yaml` (common, not a campaign):
@@ -143,11 +181,10 @@ elf_path: benchmarks/COAST_mmult_64_TMR/build/COAST_mmult_64_TMR_riscv64.elf
 simulator_backend: gem5
 gem5_platform: d1
 gem5_args:
-  - --checkpoint-symbol=fim_init
   - --stop-at-fim-exit
 observable_outputs: {"comparison": "exact", "variables": [{"name": "result", "type": "int64_t[4096]"}]}
 fault_model: single_bit_flip
-injection_mode: icount
+injection_mode: timer
 hang_icount_factor: 3.0
 timeout: auto
 num_workers: 2
@@ -180,6 +217,9 @@ hfim-sim-gem5 23.3.0:
   `fim_exit`, `max_insts` (the max-instruction exit and the stall),
   `max_ticks`, and with `--stop-at-fim-exit` any other end is printed as
   `abort (<cause>)`.
+- `fim_golden_d1.py`: stage 1 compares the run's cause with the renamed
+  `fim_exit` cause (it compared with `fim_exit_at_pc`, so a golden with
+  `--checkpoint-symbol` never got past stage 1 once `run()` renamed it).
 - `fim_golden_d1.py` / `fim_inject_d1.py`: `--stop-at-fim-exit`, which
   admits `--observable-vars` (refused before) and wires the above.
   Without it nothing changes: UART-compared D1 campaigns run as before.
@@ -202,6 +242,9 @@ hfim (core):
   an SE campaign still runs without the cutoff (open).
 - The exit causes `max_insts` and `max_ticks` are timeouts; a timeout with
   no injection report is an infrastructure failure.
+- A full-system campaign without `--checkpoint-symbol` boots every
+  injection from reset; the checkpoint is required only when the campaign
+  asks for one.
 - `gem5_producers.parse_resident_cache_fault` and
   `classifier.override_outcome_for_resident_cache_fault`, applied with the
   other outcome overrides (also by the sampling stop check), only for a
@@ -209,15 +252,24 @@ hfim (core):
 
 ## Open points
 
-- With the checkpoint at `fim_init`, the golden's `fim_init_icount` is 0,
-  so the core draws the fault instant through its fallback, the golden's
-  `total_instructions`: the same window, `[0, fim_exit_icount]`. The log
-  line of that fallback says the markers are absent, which is wrong for
-  this case.
-
-- The hang budget counts committed instructions from the checkpoint, as
-  the golden's window does. A timeout on gem5 and on QEMU are the same
-  class, not the same instant: QEMU cuts by its icount, gem5 by commits.
+- With `--checkpoint-symbol` at the window start (`fim_init`), the
+  golden's `fim_init_icount` is 0 and the core draws the instant through
+  its fallback, `[0, total_instructions]`: the same window, but its log
+  line says the markers are absent. The boot-from-reset shape above does
+  not take this path.
+- The hang budget (`hang_icount_factor` x the golden's
+  `total_instructions`) counts committed instructions from the start of the
+  run, from reset here. A timeout on gem5 and on QEMU are the same class,
+  not the same instant: QEMU cuts by its icount, gem5 by commits.
+- A load or store to an address nothing answers ends gem5 with `fatal:
+  Received error response packet` (MinorCPU), so the row is a crash. On
+  the board and on QEMU it is an access fault into the missing trap
+  handler, a hang, so a timeout. The SDC rate is unchanged; the crash and
+  timeout counts are not comparable with QEMU until MinorCPU raises the
+  access fault (or the core maps this end to a timeout).
+- MinorCPU runs with its defaults (2-wide, early memory issue); the C906
+  is single-issue in order. Architectural outcomes do not depend on it,
+  but the cache contents at an instant do (miss order, replacement).
 - MinorCPU timing and the L1 geometry decide which lines are resident and
   dirty at an instant; QEMU has no cache, so the cache campaigns have no
   QEMU counterpart to agree with. What must agree is the no-fault golden:
