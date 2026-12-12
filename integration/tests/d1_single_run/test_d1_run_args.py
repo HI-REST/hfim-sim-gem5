@@ -45,3 +45,40 @@ def test_the_scripts_refuse_a_line_stop_in_a_single_run(board):
         types.SimpleNamespace(stop_at_fim_exit=False, stop_after_lines=3), "x")
     d1_run_args.refuse_line_stop_in_single_run(
         types.SimpleNamespace(stop_at_fim_exit=True, stop_after_lines=0), "x")
+
+
+class _Params:
+    """Records parameter writes; a SimObject parameter refuses None as
+    gem5's ParamDesc.convert does (BaseCache(None) is a TypeError)."""
+
+    def __setattr__(self, name, value):
+        if value is None:
+            raise TypeError("%s = None" % name)
+        object.__setattr__(self, name, value)
+
+
+def _single_run_args(**extra):
+    args = dict(fim_exit_addr=0x400009c6, fim_init_addr=0, window_start="",
+                checkpoint_symbol="", observable_vars="counter:0x40000040:4")
+    args.update(extra)
+    return types.SimpleNamespace(**args)
+
+
+def test_a_cacheless_board_single_run_reads_memory(board):
+    import d1_run_args
+    fim = _Params()
+    system = types.SimpleNamespace(cpu=types.SimpleNamespace())  # --no-caches
+    d1_run_args.arm_single_run(fim, system, _single_run_args(), {})
+    assert fim.exit_at_pc == fim.fim_exit_addr == 0x400009c6
+    assert fim.observable_names == ["counter"]
+    assert not hasattr(fim, "observe_cache")
+
+
+def test_a_single_run_reads_through_the_l1d(board):
+    import d1_run_args
+    fim = _Params()
+    l1d = object()
+    system = types.SimpleNamespace(cpu=types.SimpleNamespace(dcache=l1d))
+    d1_run_args.arm_single_run(fim, system, _single_run_args(), {})
+    assert fim.observe_cache is l1d
+
