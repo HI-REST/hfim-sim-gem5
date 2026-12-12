@@ -27,7 +27,8 @@ from m5.objects import *
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from d1_board import (build_d1_system, cache_of, drop_columns, elf_symbols,
-                      parse_pokes, run, single_run_cause, symbol_addr)
+                      fail, parse_pokes, run, single_run_cause,
+                      symbol_addr)
 from d1_run_args import (checkpoint_present, exit_pc, opens_at_checkpoint,
                          parse_observable_vars, run_parser)
 
@@ -56,12 +57,12 @@ def main():
     args = parser.parse_args()
 
     if args.observable_vars and not args.stop_at_fim_exit:
-        raise SystemExit("fim_inject_d1: observable_outputs need "
+        fail("fim_inject_d1: observable_outputs need "
                          "--stop-at-fim-exit on the D1 board (the variables "
                          "are read at fim_exit); without it the UART output "
                          "is compared")
     if args.fault_type not in ("cache", "register"):
-        raise SystemExit("fim_inject_d1: fault type %r is not supported on "
+        fail("fim_inject_d1: fault type %r is not supported on "
                          "the D1 board (cache, register)" % args.fault_type)
     # With --checkpoint-symbol the golden's window counts from its
     # checkpoint: an injection without it would count from reset and land
@@ -69,7 +70,7 @@ def main():
     if (args.checkpoint_symbol or args.checkpoint_dir) and \
             args.checkpoint_restore and \
             not checkpoint_present(args.checkpoint_dir):
-        raise SystemExit("fim_inject_d1: no checkpoint in %r; the golden "
+        fail("fim_inject_d1: no checkpoint in %r; the golden "
                          "writes it (--checkpoint-symbol)" % args.checkpoint_dir)
     symbols = elf_symbols(args.cmd)
 
@@ -112,7 +113,7 @@ def main():
         level = args.fault_target.lower()
         cache = cache_of(system, level)
         if cache is None:
-            raise SystemExit("fim_inject_d1: no %r cache on the D1 board "
+            fail("fim_inject_d1: no %r cache on the D1 board "
                              "(l1d, l1i)" % args.fault_target)
         fim.target_cache = cache
         fim.cache_ecc_policy = getattr(args, "cache_ecc_policy_" + level, "")

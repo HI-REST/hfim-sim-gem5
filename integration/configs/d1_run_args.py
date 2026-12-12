@@ -7,7 +7,7 @@
 
 import argparse
 
-from d1_board import add_board_args
+from d1_board import add_board_args, fail
 
 
 def run_parser(description):
@@ -93,7 +93,7 @@ def parse_observable_vars(spec):
             sizes.append(int(size, 0))
             names.append(name)
         except ValueError:
-            raise SystemExit("d1: --observable-vars entry %r is not "
+            fail("d1: --observable-vars entry %r is not "
                              "name:addr:size" % item)
     return addrs, sizes, names
 
