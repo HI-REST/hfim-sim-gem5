@@ -61,8 +61,15 @@ version: 23.5.0            # nv-gem5 v23.0 fork + FIM injector; bump major when 
                            # and the state dump says whether an in-place
                            # cache flip is still in the array at the end.
                            # UART-compared D1 campaigns are unchanged.
+                           # The SE scripts write the program's stdout and
+                           # stderr to guest_stdout.txt and guest_stderr.txt
+                           # in the outdir, not to gem5's console
+                           # (guest_output below).
 core: ">=1.1,<2"           # hfim versions this simulator is built against
 backends: [gem5, gem5-ruby]
+guest_output:              # SE (since 23.5.0): the files in gem5's outdir that
+  - guest_stdout.txt       # hold the program's own stdout and stderr, in this
+  - guest_stderr.txt       # order; hfim compares a run's output by them
 sdk:
   build_target: gem5-se    # what the SDK must produce for this simulator: a
                            # static Linux ELF, from Ubuntu 22.04's RISC-V

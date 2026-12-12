@@ -186,14 +186,27 @@ def staged_executable(path):
     return dest
 
 
+# The guest's own output streams, in gem5's outdir (manifest guest_output).
+# gem5's console keeps its banner, the config script's lines and gem5's
+# diagnostics; these files hold only what the program wrote.
+GUEST_STDOUT = "guest_stdout.txt"
+GUEST_STDERR = "guest_stderr.txt"
+
+
 def benchmark_process(path):
     """The SE process of a benchmark, the same on every host, and the path
     gem5 loads it from (staged_executable). gem5 puts argv and the
     environment on the guest's stack, so argv[0] is the ELF's name and the
     environment is empty; with the host path as argv[0], fibonacci reached
-    fim_init 428 instructions apart on two hosts."""
+    fim_init 428 instructions apart on two hosts.
+
+    The program's stdout and stderr go to GUEST_STDOUT and GUEST_STDERR in
+    the outdir (gem5 resolves a relative name there and creates both files
+    when the process is built), not to gem5's console, so a run's output
+    can be compared with the golden's byte for byte."""
     exe = staged_executable(path)
-    return Process(cmd=[os.path.basename(path)], executable=exe, env=[]), exe
+    return Process(cmd=[os.path.basename(path)], executable=exe, env=[],
+                   output=GUEST_STDOUT, errout=GUEST_STDERR), exe
 
 
 def build_system(args):
