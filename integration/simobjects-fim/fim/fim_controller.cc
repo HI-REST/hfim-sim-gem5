@@ -183,8 +183,12 @@ FIMController::FIMController(const Params &p)
         if (faultType == "register") {
             int bit = random_mt.random<int>(0, REGISTER_WIDTH_BITS - 1);
             faultMask = uint64_t(1) << bit;
-        } else if (faultType == "memory") {
-            int bit = random_mt.random<int>(0, 8 * memoryFaultBytes() - 1);
+        } else if (faultType == "memory" && faultSize >= 1 && faultSize <= 8) {
+            // A sized memory fault draws inside its bytes. Without
+            // --fault-size the legacy one-byte domain stays, so an older
+            // launcher draws the bit it always drew (an invalid size is
+            // refused in init(), and never shifts past 63 here).
+            int bit = random_mt.random<int>(0, 8 * faultSize - 1);
             faultMask = uint64_t(1) << bit;
         } else {
             int bit = random_mt.random<int>(0, BYTE_WIDTH_BITS - 1);
@@ -1119,15 +1123,20 @@ FIMController::injectMemoryFault()
     }
 
     // A word of the fault's bytes, aligned to them, anywhere in the range.
+    // pad is how far the first aligned address lies past start; the count
+    // is taken from size, never from an end minus an address, so a range
+    // too short to hold one whole aligned word holds none instead of
+    // wrapping to a huge count.
     const int bytes = memoryFaultBytes();
-    Addr first = (start + bytes - 1) / bytes * bytes;
-    Addr words = (start + size - first) / bytes;
+    const Addr width = static_cast<Addr>(bytes);
+    const Addr pad = (width - start % width) % width;
+    const Addr words = size > pad ? (size - pad) / width : 0;
     if (words == 0) {
         warn("FIMController: memory range holds no %d-byte word, cannot "
              "inject", bytes);
         return;
     }
-    Addr target = first + random_mt.random<Addr>(0, words - 1) * bytes;
+    Addr target = start + pad + random_mt.random<Addr>(0, words - 1) * width;
 
     uint8_t buf[8] = {0};
     auto req = std::make_shared<Request>(target, bytes, 0, Request::funcRequestorId);
@@ -1275,8 +1284,12 @@ FIMController::writeReport(const std::string &targetDesc,
         << "  \"original_value\": \"0x"
             << csprintf("%016lx", original) << "\",\n"
         << "  \"faulty_value\": \"0x"
-            << csprintf("%016lx", faulty) << "\",\n"
-        << "  \"instruction_count\": " << committedInsts << ",\n"
+            << csprintf("%016lx", faulty) << "\",\n";
+    // A memory fault states the bytes it read and wrote, so the launcher
+    // can tell an injector that honors --fault-size from one that does not.
+    if (faultType == "memory")
+        out << "  \"fault_size\": " << memoryFaultBytes() << ",\n";
+    out << "  \"instruction_count\": " << committedInsts << ",\n"
         << "  \"tick\": " << curTick() << ",\n"
         << "  \"warmup_instructions\": " << warmupInstructions << ",\n"
         << "  \"inject_at_instruction\": " << injectAtInstruction << ",\n"
