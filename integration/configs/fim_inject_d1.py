@@ -27,7 +27,7 @@ from m5.objects import *
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from d1_board import (build_d1_system, cache_of, drop_columns, elf_symbols,
-                      parse_pokes, run, symbol_addr)
+                      parse_pokes, run, single_run_cause, symbol_addr)
 from d1_run_args import (checkpoint_present, exit_pc, opens_at_checkpoint,
                          parse_observable_vars, run_parser)
 
@@ -143,6 +143,8 @@ def main():
                       max_ticks=args.max_ticks,
                       progress=(system.cpu.totalInsts
                                 if args.stop_at_fim_exit else None))
+    if args.stop_at_fim_exit:
+        cause = single_run_cause(cause)
     out = m5.options.outdir
     open(os.path.join(out, "uart.txt"), "wb").write(text)
     open(os.path.join(out, "simout"), "wb").write(

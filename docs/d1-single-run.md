@@ -86,8 +86,17 @@ Consequences:
 | `fim_exit`, a0 > 1 | crash |
 | `--max-insts` (hang_icount_factor x golden window) | timeout |
 | no instruction committed for 1 ms of simulated time | timeout |
+| `--max-ticks` | timeout |
 | wall-clock timeout (`timeout: auto`) | timeout |
+| any other end before fim_exit (printed `abort (<cause>)`) | crash |
 | gem5 abort (panic/fatal) | crash |
+| a timeout before the fault was written (no injection report) | infrastructure_failure |
+
+A run that does not end at `fim_exit` is never compared with the golden:
+gem5 exits 0 and writes its stats after a limit, so before 23.3.0 such a
+run could reach the output compare and read as masked or SDC. A timeout
+that hit before the fault landed measured nothing about the fault, so it
+is an infrastructure failure, which the sampling rule leaves out of n.
 
 The 1 ms stall rule exists because these images set no `mtvec`: a trap
 jumps to address 0, nothing answers there, the fetch faults again, and the
@@ -168,7 +177,9 @@ hfim-sim-gem5 23.3.0:
   so the dump can report `cache_fault`; observable variables read through
   the CPU's data port in full-system mode.
 - `d1_board.run(progress=...)`: the 1 ms stall rule; the exit causes are
-  `fim_exit` and `max_insts` (the max-instruction exit and the stall).
+  `fim_exit`, `max_insts` (the max-instruction exit and the stall),
+  `max_ticks`, and with `--stop-at-fim-exit` any other end is printed as
+  `abort (<cause>)`.
 - `fim_golden_d1.py` / `fim_inject_d1.py`: `--stop-at-fim-exit`, which
   admits `--observable-vars` (refused before) and wires the above.
   Without it nothing changes: UART-compared D1 campaigns run as before.
@@ -181,7 +192,11 @@ hfim (core):
   instruction budget, `max_insts` is a timeout.
 - `hang_icount_factor` reaches gem5 (`--max-insts`) through
   `Gem5SimulatorController.set_instruction_budget`, on the sequential and
-  the parallel paths. It was documented for gem5 but never passed.
+  the parallel paths, for a full-system platform. It was documented for
+  gem5 but never passed. The SE `fim_inject.py` has no `--max-insts`, so
+  an SE campaign still runs without the cutoff (open).
+- The exit causes `max_insts` and `max_ticks` are timeouts; a timeout with
+  no injection report is an infrastructure failure.
 - `gem5_producers.parse_resident_cache_fault` and
   `classifier.override_outcome_for_resident_cache_fault`, applied with the
   other outcome overrides (also by the sampling stop check), only for a

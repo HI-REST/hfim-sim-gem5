@@ -292,7 +292,18 @@ def terminal_path():
 # the end of the window and "max_insts" as a hang (hang_icount_factor).
 CAUSE_FIM_EXIT = "fim_exit"
 CAUSE_HANG = "max_insts"
+CAUSE_MAX_TICKS = "max_ticks"
 MAX_INSTS_CAUSE = "a thread reached the max instruction count"
+
+
+def single_run_cause(cause):
+    """The exit cause a --stop-at-fim-exit run prints. It ends at fim_exit
+    or at a limit (a hang: max_insts, max_ticks); anything else ended it
+    without reaching fim_exit, and is printed as an abort, which hfim-core
+    counts as a crash, so the run is never compared with the golden."""
+    if cause in (CAUSE_FIM_EXIT, CAUSE_HANG, CAUSE_MAX_TICKS):
+        return cause
+    return "abort (%s)" % cause
 
 
 def run(stop_after_lines=0, max_ticks=0, chunk_ticks=0, progress=None):
@@ -323,7 +334,7 @@ def run(stop_after_lines=0, max_ticks=0, chunk_ticks=0, progress=None):
         if max_ticks:
             left = max_ticks - m5.curTick()
             if left <= 0:
-                cause = "max_ticks"
+                cause = CAUSE_MAX_TICKS
                 break
             step = min(step, left)
         ev = m5.simulate(step)
