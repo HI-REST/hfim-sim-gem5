@@ -89,6 +89,15 @@ configs:                   # gem5 config scripts, relative to this repo
   inject_ruby: integration/configs/fim_inject_ruby.py
   golden_d1: integration/configs/fim_golden_d1.py   # gem5_platform: d1
   inject_d1: integration/configs/fim_inject_d1.py
+platforms:                 # what each platform's scripts accept; hfim stops a
+                           # campaign that asks for anything else before it
+                           # builds. A key left out is not checked.
+  d1:
+    faults: [register, cache_l1d, cache_l1i, ecc_parity_l1d, ecc_parity_l1i]
+    caches: [l1d, l1i]     # d1_board.py builds no L2
+    # observable_outputs is left out: a single-run image with
+    # --stop-at-fim-exit reads them at fim_exit, and the scripts refuse
+    # them without it.
 runtime:
   docker:
     image: hfim-sim-gem5:23.5.0
