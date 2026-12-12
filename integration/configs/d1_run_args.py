@@ -58,6 +58,15 @@ def run_parser(description):
         "--uart-drop-column", type=int, action="append", default=[],
         help="0-based tab-separated column left out of the compared output",
     )
+    parser.add_argument(
+        "--stop-at-fim-exit", action="store_true",
+        help="single-run images (main: init; fim_init; test; fim_exit): "
+        "the golden and every injection stop at the first commit of "
+        "fim_exit (--fim-exit-addr, else the fim_exit symbol), where the "
+        "observable variables are read through the L1D and a0 is the "
+        "image's exit code; a run that commits nothing for 1 ms of "
+        "simulated time is a hang",
+    )
     parser.add_argument("--stage", type=int, default=0, help=argparse.SUPPRESS)
     return parser
 
@@ -66,3 +75,56 @@ def checkpoint_present(path):
     import os
 
     return bool(path) and os.path.isfile(os.path.join(path, "m5.cpt"))
+
+
+def parse_observable_vars(spec):
+    """--observable-vars "name:addr:size,..." (hfim-core's form) ->
+    (addrs, sizes, names). The addresses are physical: the D1 images run
+    bare metal without translation."""
+    addrs, sizes, names = [], [], []
+    for item in (spec or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            name, addr, size = item.rsplit(":", 2)
+            addrs.append(int(addr, 16) if not addr.startswith("0x")
+                         else int(addr, 0))
+            sizes.append(int(size, 0))
+            names.append(name)
+        except ValueError:
+            raise SystemExit("d1: --observable-vars entry %r is not "
+                             "name:addr:size" % item)
+    return addrs, sizes, names
+
+
+def exit_pc(args, symbols):
+    """The PC whose first commit ends a --stop-at-fim-exit run."""
+    from d1_board import symbol_addr
+
+    if args.fim_exit_addr:
+        return args.fim_exit_addr
+    return symbol_addr(symbols, "fim_exit", "fim_exit")
+
+
+def window_start_addr(args, symbols):
+    from d1_board import symbol_addr
+
+    if args.fim_init_addr:
+        return args.fim_init_addr
+    if args.window_start:
+        return symbol_addr(symbols, args.window_start, "window start")
+    return 0
+
+
+def opens_at_checkpoint(args, symbols):
+    """True when the checkpoint is taken at the window's first
+    instruction (--checkpoint-symbol fim_init): fim_init commits before
+    the checkpoint, so a run restored from it starts inside the window."""
+    from d1_board import symbol_addr
+
+    if not args.checkpoint_symbol:
+        return False
+    start = window_start_addr(args, symbols)
+    return bool(start) and start == symbol_addr(
+        symbols, args.checkpoint_symbol, "checkpoint")

@@ -37,6 +37,7 @@
 #include "sim/process.hh"
 #include "sim/core.hh"
 #include "sim/cur_tick.hh"
+#include "sim/full_system.hh"
 // Ruby coherence: needed by injectRubyControllerFault to
 // enumerate controllers + call functionalRead/Write.
 #include "mem/ruby/system/RubySystem.hh"
@@ -141,8 +142,16 @@ FIMController::FIMController(const Params &p)
       fimExitAddr(p.fim_exit_addr),
       fimInitIcount(ICOUNT_UNSET),
       fimExitIcount(ICOUNT_UNSET),
+      windowOpenAtStart(p.window_open_at_start),
+      fimExitA0Valid(false),
+      fimExitA0(0),
       exitAtPc(p.exit_at_pc),
       exitAtPcDone(false),
+      faultBlk(nullptr),
+      faultBlkAddr(0),
+      faultOffset(-1),
+      faultByte(0),
+      faultDirtyAtInj(false),
       committedInsts(0),
       injected(false),
       ultraAttempted(false),
@@ -323,6 +332,12 @@ FIMController::startup()
                faultModel, faultMask);
     }
 
+    if (windowOpenAtStart && fimInitIcount == ICOUNT_UNSET) {
+        fimInitIcount = 0;
+        inform("FIMController: the run starts inside the window "
+               "(fim_init_icount = 0)");
+    }
+
     // Register exit callback for state dump
     if (!stateDumpFile.empty()) {
         registerExitCallback([this]() { dumpState(); });
@@ -446,8 +461,11 @@ FIMController::onInstCommitPC(const Addr &pc)
     if (fimExitAddr != 0 && pc == fimExitAddr &&
             fimExitIcount == ICOUNT_UNSET) {
         fimExitIcount = now;
-        DPRINTF(FIM, "fim_exit observed at numInsts=%lu (pc=0x%016lx)\n",
-                fimExitIcount, pc);
+        fimExitA0 = static_cast<int64_t>(
+            cpu->getContext(0)->getReg(RiscvISA::intRegClass[10]));
+        fimExitA0Valid = true;
+        DPRINTF(FIM, "fim_exit observed at numInsts=%lu (pc=0x%016lx, "
+                "a0=%ld)\n", fimExitIcount, pc, fimExitA0);
     }
     for (const Poke &poke : pokes) {
         if (pc == poke.pc)
@@ -965,6 +983,11 @@ FIMController::injectCacheFault()
         Addr blkAddr = targetCache->fimGetBlockAddr(targetBlk);
         bool dirtyAtInj = targetBlk->isSet(CacheBlk::DirtyBit);
         targetBlk->data[offset] ^= mask;
+        faultBlk = targetBlk;
+        faultBlkAddr = blkAddr;
+        faultOffset = offset;
+        faultByte = targetBlk->data[offset];
+        faultDirtyAtInj = dirtyAtInj;
         inform("FIM cache in-place flip blkAddr=%#x set=%d way=%d "
                "offset=%d original=%#04x mask=%#04x dirty=%d inst=%d",
                blkAddr, targetBlk->getSet(), targetBlk->getWay(), offset,
@@ -1659,6 +1682,29 @@ FIMController::dumpState() const
     // broke the PC probe - see onInstCommitPC docblock).
     out << "  \"total_committed_insts\": "
         << cpu->baseStats.numInsts.value() << ",\n";
+    // The image's exit code: a0 at fim_exit (null when fim_exit was
+    // never reached).
+    if (fimExitA0Valid)
+        out << "  \"fim_exit_a0\": " << fimExitA0 << ",\n";
+    else
+        out << "  \"fim_exit_a0\": null,\n";
+    // An in-place cache flip: whether the flipped bit is still in the
+    // array at the end of the run (same line, same tag, byte unchanged
+    // since the flip), and whether that line is dirty.
+    if (faultBlk) {
+        bool resident = faultBlk->isValid() &&
+            targetCache->fimGetBlockAddr(faultBlk) == faultBlkAddr &&
+            faultBlk->data && faultBlk->data[faultOffset] == faultByte;
+        bool dirty = resident && faultBlk->isSet(CacheBlk::DirtyBit);
+        out << "  \"cache_fault\": {\"addr\": \"0x"
+            << csprintf("%016lx", faultBlkAddr + faultOffset)
+            << "\", \"set\": " << faultBlk->getSet()
+            << ", \"way\": " << faultBlk->getWay()
+            << ", \"dirty_at_injection\": "
+            << (faultDirtyAtInj ? "true" : "false")
+            << ", \"resident\": " << (resident ? "true" : "false")
+            << ", \"dirty\": " << (dirty ? "true" : "false") << "},\n";
+    }
 
     // Dump integer registers
     if (dumpRegisters) {
@@ -1688,7 +1734,7 @@ FIMController::dumpState() const
     }
 
     // Dump observable variables (memory regions)
-    if (!observableAddrs.empty() && mem) {
+    if (!observableAddrs.empty() && (mem || FullSystem)) {
         out << "  \"variables\": {\n";
         for (size_t v = 0; v < observableAddrs.size(); v++) {
             Addr addr = observableAddrs[v];
@@ -1712,8 +1758,20 @@ FIMController::dumpState() const
             // and return zeros. SETranslatingPortProxy walks the page
             // table just like a CPU load would, which is what we want.
             std::vector<uint8_t> buf(size);
-            SETranslatingPortProxy virt_mem(tc, SETranslatingPortProxy::Always);
-            virt_mem.readBlob(addr, buf.data(), size);
+            if (FullSystem) {
+                // Full system (the D1 board, bare metal, no translation):
+                // the address is physical. Read through the CPU's own
+                // data port, as a load would: the L1D answers for the
+                // lines it holds (a dirty line's bytes are the ones the
+                // program wrote, not memory's stale copy), memory for
+                // the rest.
+                PortProxy phys(tc, cpu->system->cacheLineSize());
+                phys.readBlob(addr, buf.data(), size);
+            } else {
+                SETranslatingPortProxy virt_mem(
+                    tc, SETranslatingPortProxy::Always);
+                virt_mem.readBlob(addr, buf.data(), size);
+            }
 
             for (uint64_t i = 0; i < size; i++) {
                 out << (int)buf[i];

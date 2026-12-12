@@ -8,6 +8,15 @@ the given committed-instruction count (counted from the checkpoint, as the
 golden's window is), applies the same --poke writes, stops after the same
 number of UART lines, and writes the compared output to <outdir>/simout.
 Cache faults (l1d, l1i) and register faults are supported.
+
+Single-run images (--stop-at-fim-exit): the run stops at the first commit
+of fim_exit and the state dump carries the --observable-vars bytes, read
+through the L1D (a flipped bit in a dirty line the program wrote is
+seen, as a load would see it), a0 there (the exit code: 1 is the
+benchmark's own detection) and, for an in-place cache flip, whether the
+flipped bit is still in the array at that point and whether its line is
+dirty. A run that reaches --max-insts, or commits nothing for 1 ms of
+simulated time, ends as a hang (FIM_EXIT_CAUSE: max_insts).
 """
 
 import os
@@ -19,7 +28,8 @@ from m5.objects import *
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from d1_board import (build_d1_system, cache_of, drop_columns, elf_symbols,
                       parse_pokes, run, symbol_addr)
-from d1_run_args import checkpoint_present, run_parser
+from d1_run_args import (checkpoint_present, exit_pc, opens_at_checkpoint,
+                         parse_observable_vars, run_parser)
 
 
 def main():
@@ -45,9 +55,11 @@ def main():
     parser.add_argument("--dump-cache-dirty", action="store_true")
     args = parser.parse_args()
 
-    if args.observable_vars:
-        raise SystemExit("fim_inject_d1: observable_outputs are not supported "
-                         "on the D1 board; the UART output is compared")
+    if args.observable_vars and not args.stop_at_fim_exit:
+        raise SystemExit("fim_inject_d1: observable_outputs need "
+                         "--stop-at-fim-exit on the D1 board (the variables "
+                         "are read at fim_exit); without it the UART output "
+                         "is compared")
     if args.fault_type not in ("cache", "register"):
         raise SystemExit("fim_inject_d1: fault type %r is not supported on "
                          "the D1 board (cache, register)" % args.fault_type)
@@ -104,6 +116,14 @@ def main():
                              "(l1d, l1i)" % args.fault_target)
         fim.target_cache = cache
         fim.cache_ecc_policy = getattr(args, "cache_ecc_policy_" + level, "")
+    if args.stop_at_fim_exit:
+        fim.fim_exit_addr = fim.exit_at_pc = exit_pc(args, symbols)
+        fim.window_open_at_start = opens_at_checkpoint(args, symbols)
+        obs_addrs, obs_sizes, obs_names = parse_observable_vars(
+            args.observable_vars)
+        fim.observable_addrs = obs_addrs
+        fim.observable_sizes = obs_sizes
+        fim.observable_names = obs_names
     system.fault_injector = fim
     if args.max_insts:
         system.cpu.max_insts_any_thread = args.max_insts
@@ -120,7 +140,9 @@ def main():
              args.fault_mask, args.inject_at_instr))
 
     cause, text = run(stop_after_lines=args.stop_after_lines,
-                      max_ticks=args.max_ticks)
+                      max_ticks=args.max_ticks,
+                      progress=(system.cpu.totalInsts
+                                if args.stop_at_fim_exit else None))
     out = m5.options.outdir
     open(os.path.join(out, "uart.txt"), "wb").write(text)
     open(os.path.join(out, "simout"), "wb").write(

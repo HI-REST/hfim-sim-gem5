@@ -15,6 +15,13 @@ Stage 2 records the window (fim_init/fim_exit, or --window-start/
 --stop-after-lines UART lines, and writes the UART text, minus the
 --uart-drop-column columns, to <outdir>/simout: the output hfim
 compares.
+
+Single-run images (--stop-at-fim-exit, with --checkpoint-symbol fim_init):
+stage 2 stops at the first commit of fim_exit and the state dump carries
+the --observable-vars bytes, read through the L1D as a load would read
+them, and a0 there (the image's exit code). That dump is the reference
+hfim-core compares every injection's dump with. The golden must reach
+fim_exit, or it fails.
 """
 
 import os
@@ -26,14 +33,18 @@ from m5.objects import *
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from d1_board import (build_d1_system, drop_columns, elf_symbols,
                       parse_pokes, run, symbol_addr)
-from d1_run_args import checkpoint_present, run_parser
+from d1_run_args import (checkpoint_present, exit_pc, opens_at_checkpoint,
+                         parse_observable_vars, run_parser)
+from d1_board import CAUSE_FIM_EXIT
 
 
 def main():
     args = run_parser("FIM golden run on the D1 board").parse_args()
-    if args.observable_vars:
-        raise SystemExit("fim_golden_d1: observable_outputs are not supported "
-                         "on the D1 board; the UART output is compared")
+    if args.observable_vars and not args.stop_at_fim_exit:
+        raise SystemExit("fim_golden_d1: observable_outputs need "
+                         "--stop-at-fim-exit on the D1 board (the variables "
+                         "are read at fim_exit); without it the UART output "
+                         "is compared")
     symbols = elf_symbols(args.cmd)
     stage1 = (args.stage == 0 and args.checkpoint_dir
               and args.checkpoint_symbol)
@@ -55,6 +66,14 @@ def main():
         fim.poke_pcs, fim.poke_addrs = pcs, addrs
         fim.poke_values, fim.poke_sizes = values, sizes
         fim.state_dump_file = args.state_dump
+        if args.stop_at_fim_exit:
+            fim.fim_exit_addr = fim.exit_at_pc = exit_pc(args, symbols)
+            fim.window_open_at_start = opens_at_checkpoint(args, symbols)
+            obs_addrs, obs_sizes, obs_names = parse_observable_vars(
+                args.observable_vars)
+            fim.observable_addrs = obs_addrs
+            fim.observable_sizes = obs_sizes
+            fim.observable_names = obs_names
     system.fault_injector = fim
     if args.max_insts:
         system.cpu.max_insts_any_thread = args.max_insts
@@ -84,7 +103,12 @@ def main():
                  + sys.argv[1:] + ["--stage", "2"])
 
     cause, text = run(stop_after_lines=args.stop_after_lines,
-                      max_ticks=args.max_ticks)
+                      max_ticks=args.max_ticks,
+                      progress=(system.cpu.totalInsts
+                                if args.stop_at_fim_exit else None))
+    if args.stop_at_fim_exit and cause != CAUSE_FIM_EXIT:
+        raise SystemExit("fim_golden_d1: the golden never reached fim_exit "
+                         "(%s at tick %d)" % (cause, m5.curTick()))
     out = m5.options.outdir
     open(os.path.join(out, "uart.txt"), "wb").write(text)
     open(os.path.join(out, "simout"), "wb").write(

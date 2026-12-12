@@ -108,6 +108,12 @@ class FIMController(ProbeListenerObject):
     # this way makes a long loop report after every iteration.
     exit_at_pc = Param.Addr(0,
         "Stop simulate() at the first commit of this PC; 0 disables")
+    # window_open_at_start: the run restores a checkpoint taken at the
+    # first commit of fim_init (the D1 single-run images), so the window
+    # opens at instruction 0 of this run: fim_init's first instruction
+    # committed before the checkpoint and never commits again.
+    window_open_at_start = Param.Bool(False,
+        "Record fim_init_icount = 0 (the run starts inside the window)")
     poke_pcs = VectorParam.Addr([], "PCs whose commit triggers a poke")
     poke_addrs = VectorParam.Addr([], "Addresses written by each poke")
     poke_values = VectorParam.UInt64([], "Values written by each poke")

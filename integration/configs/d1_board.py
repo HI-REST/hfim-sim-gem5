@@ -287,16 +287,37 @@ def terminal_path():
     return os.path.join(m5.options.outdir, "system.platform.terminal")
 
 
-def run(stop_after_lines=0, max_ticks=0, chunk_ticks=0):
+# Exit causes run() returns, as fim_golden_d1.py / fim_inject_d1.py print
+# them (FIM_EXIT_CAUSE). hfim-core reads "fim_exit" as a run that reached
+# the end of the window and "max_insts" as a hang (hang_icount_factor).
+CAUSE_FIM_EXIT = "fim_exit"
+CAUSE_HANG = "max_insts"
+MAX_INSTS_CAUSE = "a thread reached the max instruction count"
+
+
+def run(stop_after_lines=0, max_ticks=0, chunk_ticks=0, progress=None):
     """Simulate until a non-limit exit, N UART lines, or max_ticks.
     Returns (cause, uart_bytes); with stop_after_lines, the bytes are cut
     after the Nth line, so two runs that print the same lines compare
     equal wherever inside a step the last one landed. The UART is checked
     every 0.25 ms of simulated time when counting lines, every 20 ms
-    otherwise."""
+    otherwise.
+
+    progress: a function returning the committed instruction count. With
+    it the run is checked every 1 ms of simulated time and ends as a hang
+    (CAUSE_HANG) when a whole check commits nothing: a trap with no
+    handler (these images set no mtvec) fetches from an address nothing
+    answers, faults again, and never commits, so the instruction limit
+    alone would never end it. 1 ms is a million cycles at 1 GHz.
+    The first commit of the exit PC (FIMController exit_at_pc) ends the
+    run as CAUSE_FIM_EXIT; reaching --max-insts ends it as CAUSE_HANG."""
     if not chunk_ticks:
-        chunk_ticks = int(0.25e9) if stop_after_lines else int(20e9)
+        if progress is not None:
+            chunk_ticks = int(1e9)
+        else:
+            chunk_ticks = int(0.25e9) if stop_after_lines else int(20e9)
     term = terminal_path()
+    last = progress() if progress is not None else 0
     while True:
         step = chunk_ticks
         if max_ticks:
@@ -308,7 +329,19 @@ def run(stop_after_lines=0, max_ticks=0, chunk_ticks=0):
         ev = m5.simulate(step)
         if ev.getCause() != "simulate() limit reached":
             cause = ev.getCause()
+            if cause == "fim_exit_at_pc":
+                cause = CAUSE_FIM_EXIT
+            elif cause == MAX_INSTS_CAUSE:
+                cause = CAUSE_HANG
             break
+        if progress is not None:
+            now = progress()
+            if now == last:
+                print("d1_board: no instruction committed in %d ticks at "
+                      "tick %d; the run is a hang" % (step, m5.curTick()))
+                cause = CAUSE_HANG
+                break
+            last = now
         if stop_after_lines:
             text = open(term, "rb").read() if os.path.exists(term) else b""
             if text.count(b"\n") >= stop_after_lines:
