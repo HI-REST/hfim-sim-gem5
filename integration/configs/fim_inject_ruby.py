@@ -125,6 +125,10 @@ def parse_args():
     parser.add_argument("--fault-target", type=str, default="")
     parser.add_argument("--fault-mask", type=lambda s: int(s, 0),
                         default=0)
+    # Bytes a memory fault reads and writes (memory_access_size); 0 keeps
+    # the legacy widths. Only a memory fault reads it.
+    parser.add_argument("--fault-size", type=int, default=0,
+                        choices=[0, 1, 2, 4, 8])
     parser.add_argument("--fault-model", type=str, default="bit_flip")
     parser.add_argument("--fault-persistence", type=str,
                         default="transient")
@@ -281,6 +285,7 @@ def main():
         fault_type=args.fault_type,
         target_name=args.fault_target,
         fault_mask=args.fault_mask,
+        fault_size=args.fault_size,
         fault_model=args.fault_model,
         inject_at_instruction=args.inject_at_instr,
         warmup_instructions=args.warmup_instr,

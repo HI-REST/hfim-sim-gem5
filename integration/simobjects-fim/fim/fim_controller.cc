@@ -118,6 +118,7 @@ FIMController::FIMController(const Params &p)
       faultModel(p.fault_model),
       injectAtInstruction(p.inject_at_instruction),
       warmupInstructions(p.warmup_instructions),
+      faultSize(p.fault_size),
       dramErrorModel(p.dram_error_model),
       dramMultiBitCount(p.dram_multi_bit_count),
       dramRowSize(p.dram_row_size),
@@ -182,6 +183,9 @@ FIMController::FIMController(const Params &p)
         if (faultType == "register") {
             int bit = random_mt.random<int>(0, REGISTER_WIDTH_BITS - 1);
             faultMask = uint64_t(1) << bit;
+        } else if (faultType == "memory") {
+            int bit = random_mt.random<int>(0, 8 * memoryFaultBytes() - 1);
+            faultMask = uint64_t(1) << bit;
         } else {
             int bit = random_mt.random<int>(0, BYTE_WIDTH_BITS - 1);
             faultMask = uint64_t(1) << bit;
@@ -214,6 +218,17 @@ FIMController::init()
     if (faultType == "memory") {
         fatal_if(!mem,
             "FIMController: memory injection requires memory connection");
+        // A memory fault is the faultSize bytes at its address: the mask
+        // must lie inside them, or the write would change bytes the
+        // campaign never named (or, truncated, change nothing).
+        fatal_if(faultSize != 0 && faultSize != 1 && faultSize != 2 &&
+                 faultSize != 4 && faultSize != 8,
+            "FIMController: fault_size must be 1, 2, 4 or 8, got %d",
+            faultSize);
+        const int bytes = memoryFaultBytes();
+        fatal_if(bytes < 8 && (faultMask >> (8 * bytes)) != 0,
+            "FIMController: fault_mask 0x%016lx has bits outside the "
+            "%d-byte memory fault", faultMask, bytes);
     }
 
     // Validate fault_type
@@ -1050,28 +1065,25 @@ FIMController::injectMemoryFault()
         ThreadContext *tc = cpu->getContext(0);
         SETranslatingPortProxy virt_mem(tc, SETranslatingPortProxy::Always);
 
-        // 8-byte RMW so any bit position in
-        // [0..63] from faultMask actually flips a physical bit. The
-        // earlier 1-byte version (silicon-pure: one cell) made bits
-        // >= 8 produce a zero-mask byte write and the campaign
-        // looked masked for purely artefactual reasons. The 8-byte
-        // RMW lets the Python faultlist (which picks bit_position in
-        // [0..63]) flip the chosen bit anywhere in the surrounding
-        // uint64, which is what downstream comparators see.
+        // Read-modify-write exactly the bytes of the fault: faultSize
+        // (the campaign's memory_access_size), little-endian. Without
+        // --fault-size the legacy 8-byte word is kept, so a launcher that
+        // predates it gets the behavior it was written against.
+        const int bytes = memoryFaultBytes();
         uint8_t buf[8] = {0};
-        virt_mem.readBlob(target, buf, 8);
+        virt_mem.readBlob(target, buf, bytes);
         uint64_t original = 0;
-        for (int i = 0; i < 8; i++) original |= ((uint64_t)buf[i]) << (i * 8);
+        for (int i = 0; i < bytes; i++) original |= ((uint64_t)buf[i]) << (i * 8);
 
         uint64_t faulty = applyFaultModel(original, faultMask);
 
-        for (int i = 0; i < 8; i++) buf[i] = (uint8_t)((faulty >> (i * 8)) & 0xFF);
-        virt_mem.writeBlob(target, buf, 8);
+        for (int i = 0; i < bytes; i++) buf[i] = (uint8_t)((faulty >> (i * 8)) & 0xFF);
+        virt_mem.writeBlob(target, buf, bytes);
 
         DPRINTF(FIM, "Memory injection (targeted): vaddr=0x%016lx "
-                "original=0x%016lx faulty=0x%016lx mask=0x%016lx "
+                "bytes=%d original=0x%016lx faulty=0x%016lx mask=0x%016lx "
                 "model=%s inst=%lu\n",
-                target, original, faulty, faultMask,
+                target, bytes, original, faulty, faultMask,
                 faultModel, committedInsts);
 
         injected = true;
@@ -1106,30 +1118,38 @@ FIMController::injectMemoryFault()
         return;
     }
 
-    // Select random address within range
-    Addr target = start + random_mt.random<Addr>(0, size - 1);
+    // A word of the fault's bytes, aligned to them, anywhere in the range.
+    const int bytes = memoryFaultBytes();
+    Addr first = (start + bytes - 1) / bytes * bytes;
+    Addr words = (start + size - first) / bytes;
+    if (words == 0) {
+        warn("FIMController: memory range holds no %d-byte word, cannot "
+             "inject", bytes);
+        return;
+    }
+    Addr target = first + random_mt.random<Addr>(0, words - 1) * bytes;
 
-    // Read one byte via functional access
-    uint8_t buf[1];
-    auto req = std::make_shared<Request>(target, 1, 0, Request::funcRequestorId);
+    uint8_t buf[8] = {0};
+    auto req = std::make_shared<Request>(target, bytes, 0, Request::funcRequestorId);
     PacketPtr pkt = new Packet(req, MemCmd::ReadReq);
     pkt->dataStatic(buf);
     mem->functionalAccess(pkt);
 
-    uint8_t original = buf[0];
-    uint8_t mask = static_cast<uint8_t>(faultMask & 0xFF);
-    uint8_t faulty = applyFaultModelByte(original, mask);
-    buf[0] = faulty;
+    uint64_t original = 0;
+    for (int i = 0; i < bytes; i++) original |= ((uint64_t)buf[i]) << (i * 8);
+    uint64_t faulty = applyFaultModel(original, faultMask);
+    for (int i = 0; i < bytes; i++) buf[i] = (uint8_t)((faulty >> (i * 8)) & 0xFF);
 
-    // Write back corrupted byte
+    // Write back the corrupted word
     pkt->cmd = MemCmd::WriteReq;
     mem->functionalAccess(pkt);
     delete pkt;
 
     DPRINTF(FIM, "Memory injection (random fallback): paddr=0x%016lx "
-            "original=0x%02x faulty=0x%02x mask=0x%02x "
+            "bytes=%d original=0x%016lx faulty=0x%016lx mask=0x%016lx "
             "model=%s inst=%lu\n",
-            target, original, faulty, mask, faultModel, committedInsts);
+            target, bytes, original, faulty, faultMask, faultModel,
+            committedInsts);
 
     injected = true;
     stats.faultsInjected++;
@@ -1205,6 +1225,14 @@ FIMController::applyFaultModel(uint64_t original, uint64_t mask) const
         // stuck_at_1
         return original | mask;
     }
+}
+
+int
+FIMController::memoryFaultBytes() const
+{
+    if (faultSize > 0)
+        return faultSize;
+    return targetName.empty() ? 1 : 8;
 }
 
 uint8_t

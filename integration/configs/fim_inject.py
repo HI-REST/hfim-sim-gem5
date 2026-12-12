@@ -63,6 +63,11 @@ def parse_args():
     parser.add_argument("--fault-mask", type=lambda s: int(s, 0), default=0,
                         help="Bit mask for fault (0 = random single bit). "
                              "Accepts decimal or 0x-prefixed hex.")
+    parser.add_argument("--fault-size", type=int, default=0,
+                        choices=[0, 1, 2, 4, 8],
+                        help="Bytes a memory fault reads and writes: the "
+                             "campaign's memory_access_size. 0 keeps 8 bytes "
+                             "at the target and 1 with the random-DRAM fallback.")
     parser.add_argument("--inject-at-instr", type=int, default=0,
                         help="Instruction count at which to inject fault")
     parser.add_argument("--warmup-instr", type=int, default=1000,
@@ -208,6 +213,7 @@ def main():
         cache_valid_pick=args.cache_valid_pick,
         target_name=args.fault_target,
         fault_mask=args.fault_mask,
+        fault_size=args.fault_size,
         fault_model=args.fault_model,
         inject_at_instruction=args.inject_at_instr,
         warmup_instructions=args.warmup_instr,
