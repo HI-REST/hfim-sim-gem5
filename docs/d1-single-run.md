@@ -183,6 +183,11 @@ hfim-sim-gem5 23.3.0:
 - `fim_golden_d1.py` / `fim_inject_d1.py`: `--stop-at-fim-exit`, which
   admits `--observable-vars` (refused before) and wires the above.
   Without it nothing changes: UART-compared D1 campaigns run as before.
+- The D1 scripts end through `d1_board.fail(message)`, which prints the
+  message and exits with status 1. gem5 casts the code of a `SystemExit`
+  to an int: a `SystemExit` with a string aborted gem5 on a pybind11
+  `cast_error` and lost the message (the error the first feasibility
+  attempts reported).
 
 hfim (core):
 
@@ -203,6 +208,12 @@ hfim (core):
   full-system platform's cache target.
 
 ## Open points
+
+- With the checkpoint at `fim_init`, the golden's `fim_init_icount` is 0,
+  so the core draws the fault instant through its fallback, the golden's
+  `total_instructions`: the same window, `[0, fim_exit_icount]`. The log
+  line of that fallback says the markers are absent, which is wrong for
+  this case.
 
 - The hang budget counts committed instructions from the checkpoint, as
   the golden's window does. A timeout on gem5 and on QEMU are the same
