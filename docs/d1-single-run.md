@@ -119,7 +119,8 @@ Consequences:
 | `--max-ticks` | timeout |
 | wall-clock timeout (`timeout: auto`) | timeout |
 | any other end before fim_exit (printed `abort (<cause>)`) | crash |
-| gem5 abort (panic/fatal) | crash |
+| MinorCPU `fatal: Received error response packet` after the fault (a load or store nothing answers) | timeout |
+| any other gem5 abort (panic/fatal) | crash |
 | a timeout before the fault was written (no injection report) | infrastructure_failure |
 
 A run that does not end at `fim_exit` is never compared with the golden:
@@ -133,7 +134,11 @@ jumps to address 0, nothing answers there, the fetch faults again, and the
 core never commits another instruction, so the instruction budget alone
 would never end the run. QEMU's runs of the same images end such a trap as
 a timeout too (no crash rows in campaign-20261209-v1182), so the classes
-match.
+match. A load or store to an address nothing answers is the same access
+fault on the board, but MinorCPU ends gem5 with a fatal instead of taking
+the trap; the core (hfim, gem5_controller) counts that end as a timeout on
+a full-system platform, and only when the fault was already written. SE
+runs keep it a crash.
 
 The exit code is read after the first instruction of `fim_exit` commits.
 HFIM's `fim_exit` starts with `bnez a0` (it branches on the code), which
@@ -261,12 +266,6 @@ hfim (core):
   `total_instructions`) counts committed instructions from the start of the
   run, from reset here. A timeout on gem5 and on QEMU are the same class,
   not the same instant: QEMU cuts by its icount, gem5 by commits.
-- A load or store to an address nothing answers ends gem5 with `fatal:
-  Received error response packet` (MinorCPU), so the row is a crash. On
-  the board and on QEMU it is an access fault into the missing trap
-  handler, a hang, so a timeout. The SDC rate is unchanged; the crash and
-  timeout counts are not comparable with QEMU until MinorCPU raises the
-  access fault (or the core maps this end to a timeout).
 - MinorCPU runs with its defaults (2-wide, early memory issue); the C906
   is single-issue in order. Architectural outcomes do not depend on it,
   but the cache contents at an instant do (miss order, replacement).
