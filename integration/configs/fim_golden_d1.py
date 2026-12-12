@@ -32,7 +32,7 @@ from m5.objects import *
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from d1_board import (build_d1_system, drop_columns, elf_symbols,
-                      parse_pokes, run, symbol_addr)
+                      parse_pokes, report_exit, run, symbol_addr)
 from d1_run_args import (arm_single_run, checkpoint_present,
                          refuse_line_stop_in_single_run, run_parser)
 from d1_board import CAUSE_FIM_EXIT, fail
@@ -108,9 +108,7 @@ def main():
     open(os.path.join(out, "uart.txt"), "wb").write(text)
     open(os.path.join(out, "simout"), "wb").write(
         drop_columns(text, set(args.uart_drop_column)))
-    print("Exiting @ tick %d because %s" % (m5.curTick(), cause))
-    print("FIM_EXIT_CAUSE: %s" % cause)
-    print("FIM_TOTAL_INSTRUCTIONS: %d" % system.cpu.totalInsts())
+    report_exit(cause, system.cpu.totalInsts())
     m5.stats.dump()
     import _m5.core
     _m5.core.doExitCleanup()

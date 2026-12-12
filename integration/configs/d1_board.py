@@ -312,6 +312,17 @@ CAUSE_MAX_UART_LINES = "max_uart_lines"
 MAX_INSTS_CAUSE = "a thread reached the max instruction count"
 
 
+def report_exit(cause, total_insts):
+    """Print how the run ended, for hfim-core (FIM_EXIT_CAUSE), and flush
+    it. gem5's stdout is a file, so it is block buffered: without the
+    flush, a teardown that fails after the run (gem5 v23's Py_FinalizeEx)
+    loses the record and the run is left without its cause."""
+    print("Exiting @ tick %d because %s" % (m5.curTick(), cause))
+    print("FIM_EXIT_CAUSE: %s" % cause)
+    print("FIM_TOTAL_INSTRUCTIONS: %d" % total_insts)
+    sys.stdout.flush()
+
+
 def single_run_cause(cause):
     """The exit cause a --stop-at-fim-exit run prints. It ends at fim_exit
     or at a limit (a hang: max_insts, max_ticks, max_uart_lines); anything
