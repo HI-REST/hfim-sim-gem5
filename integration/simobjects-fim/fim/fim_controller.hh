@@ -75,6 +75,9 @@ class FIMController : public ProbeListenerObject
     const std::string faultModel;
     const uint64_t injectAtInstruction;
     const uint64_t warmupInstructions;
+    // Bytes a memory fault reads and writes; 0 = legacy (8 targeted,
+    // 1 random-DRAM). memoryFaultBytes() resolves it.
+    const int faultSize;
     /* ---- DRAM fault parameters ---- */
     const std::string dramErrorModel;
     const int dramMultiBitCount;
@@ -164,6 +167,9 @@ class FIMController : public ProbeListenerObject
     /* ---- Fault model application ---- */
     uint64_t applyFaultModel(uint64_t original, uint64_t mask) const;
     uint8_t applyFaultModelByte(uint8_t original, uint8_t mask) const;
+    // Bytes a memory fault reads and writes: faultSize, or the legacy
+    // width (8 at a named target, 1 with the random-DRAM fallback).
+    int memoryFaultBytes() const;
 
     /* ---- DRAM fault injection ---- */
     void injectDramFault();

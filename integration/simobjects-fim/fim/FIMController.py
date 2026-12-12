@@ -75,6 +75,10 @@ class FIMController(ProbeListenerObject):
         "Target register name (ABI name) or cache level")
     fault_mask = Param.UInt64(0,
         "Bit mask for fault (0 = random single bit)")
+    fault_size = Param.Int(0,
+        "Bytes a memory fault reads and writes (1, 2, 4 or 8), the width "
+        "fault_mask lies in. 0 keeps the legacy widths: 8 bytes at the "
+        "target, 1 byte with the random-DRAM fallback")
     fault_model = Param.String("bit_flip",
         "Fault model: bit_flip, stuck_at_0, stuck_at_1")
 

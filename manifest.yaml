@@ -3,7 +3,7 @@ name: hfim-sim-gem5
 description: >-
   gem5 23.0 (the nv-gem5 fork with NVMain) and HFIM's fault injectors, with
   the classic and the Ruby memory systems; runs gem5-se benchmarks.
-version: 23.2.0            # nv-gem5 v23.0 fork + FIM injector; bump major when the
+version: 23.4.0            # nv-gem5 v23.0 fork + FIM injector; bump major when the
                            # injector contract (report shape, params) changes
                            # 23.0.2: the Ruby route reads a physical address
                            # (was passing a virtual one) and walks past
@@ -41,6 +41,15 @@ version: 23.2.0            # nv-gem5 v23.0 fork + FIM injector; bump major when 
                            # campaign can condition its faults on lines that
                            # hold data; the report then names the valid
                            # count (",valid=K/LINES"). Nothing else changes.
+                           # 23.4.0: --fault-size N, the campaign's
+                           # memory_access_size: a memory fault reads and
+                           # writes exactly N bytes, at the target or, with
+                           # the random-DRAM fallback, at a word aligned to N
+                           # (was 8 bytes at the target and 1 byte with the
+                           # fallback, so bits of a wider access flipped
+                           # nothing or landed past the target). A mask with
+                           # bits outside the N bytes stops gem5 at init.
+                           # Without --fault-size the old widths stay.
 core: ">=1.1,<2"           # hfim versions this simulator is built against
 backends: [gem5, gem5-ruby]
 sdk:
@@ -60,7 +69,7 @@ configs:                   # gem5 config scripts, relative to this repo
   inject_d1: integration/configs/fim_inject_d1.py
 runtime:
   docker:
-    image: hfim-sim-gem5:23.2.0
+    image: hfim-sim-gem5:23.4.0
     prebuilt:
       ref: ghcr.io/hi-rest/hfim-sim-gem5@sha256:874ccc94daa69abab5ca57d31899a33d59ff397144ed68cb98c3570f907669dc
       platforms: [linux/amd64, linux/arm64]
