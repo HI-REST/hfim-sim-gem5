@@ -378,6 +378,21 @@ time (error-response aborts) are timeouts in both columns.
   that fails after the run lost the line. hfim-core also reads the state
   dump's exit record when the line is missing.
 
+Spot check on the rebased package (23.5.0, with `--fault-size` from
+23.4.0; image `hfim-sim-gem5:23.5.0` built locally): 20 flips per cell,
+the round-1 seeds, `r3_cache_l1*.yaml`. The new goldens equal the round-2
+ones (window 316776 to 6211680 for TMR, 217739 to 4220082 for DWR, a0 = 0,
+the same `result`). The 80 rows have the round-2 rows' instant, target and
+bit (the comparison does not check the cache set, way or byte), and no
+outcome changed:
+
+| cell | round 2 and round 3 |
+|---|---|
+| TMR L1D | 19 masked, 1 sdc |
+| TMR L1I | 18 latent_clean, 1 sdc, 1 timeout |
+| DWR L1D | 18 masked, 2 detected |
+| DWR L1I | 16 latent_clean, 1 sdc, 1 detected, 2 timeout |
+
 ## Open points
 
 - With `--checkpoint-symbol` at the window start (`fim_init`), the
