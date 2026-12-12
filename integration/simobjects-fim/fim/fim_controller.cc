@@ -12,6 +12,8 @@
 #include "fim/fim_controller.hh"
 #include "Simulators/gem5/nvmain_mem.hh" // nvm_tags
 
+#include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -105,6 +107,7 @@ FIMController::FIMController(const Params &p)
     : ProbeListenerObject(p),
       cpu(p.cpu),
       targetCache(p.target_cache),
+      observeCache(p.observe_cache),
       mem(p.memory),
       rubySystem(p.ruby_system),
       rubyTargetAddr(p.ruby_target_addr),
@@ -1652,6 +1655,26 @@ FIMController::reapplyPermanentFault()
  * professional SDC classification beyond UART comparison.
  * ================================================================ */
 
+/* Overwrite buf with the bytes of [addr, addr+size) that the cache
+ * holds in a valid line, as a load hitting that line would read them. */
+static void
+readThroughCache(BaseCache *cache, Addr addr, uint8_t *buf, uint64_t size)
+{
+    const Addr blkSize = cache->getBlockSize();
+    BaseTags *tags = cache->getTags();
+    uint64_t done = 0;
+    while (done < size) {
+        const Addr a = addr + done;
+        const Addr blkAddr = a & ~(blkSize - 1);
+        const Addr offset = a - blkAddr;
+        const uint64_t n = std::min<uint64_t>(blkSize - offset, size - done);
+        CacheBlk *blk = tags->findBlock(blkAddr, false);
+        if (blk && blk->isValid() && blk->data)
+            std::memcpy(buf + done, blk->data + offset, n);
+        done += n;
+    }
+}
+
 void
 FIMController::dumpState() const
 {
@@ -1767,6 +1790,14 @@ FIMController::dumpState() const
                 // the rest.
                 PortProxy phys(tc, cpu->system->cacheLineSize());
                 phys.readBlob(addr, buf.data(), size);
+                // A functional read of a CLEAN line is answered by the
+                // memory below it (BaseCache::functionalAccess forwards
+                // it and the memory overwrites the bytes), which hides an
+                // upset in that line. A load reads the line: take the
+                // bytes of every valid L1D line the variable spans.
+                if (observeCache) {
+                    readThroughCache(observeCache, addr, buf.data(), size);
+                }
             } else {
                 SETranslatingPortProxy virt_mem(
                     tc, SETranslatingPortProxy::Always);
