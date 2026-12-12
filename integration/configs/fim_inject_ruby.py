@@ -114,6 +114,8 @@ def parse_args():
     # args.mem_size, ...).
     parser.add_argument("--cmd", required=True,
                         help="Workload ELF path")
+    from fim_system import add_guest_output_arg
+    add_guest_output_arg(parser)
     parser.add_argument("--cpu-type", type=str, default="TimingSimpleCPU",
                         choices=["TimingSimpleCPU", "MinorCPU", "DerivO3CPU"],
                         help="CPU model. Ruby works with Timing, Minor "
@@ -252,7 +254,7 @@ def build_ruby_system(args):
     # for thread parallelism in SE mode. The process and its path are the
     # same on every host (fim_system.benchmark_process).
     from fim_system import benchmark_process
-    process, exe = benchmark_process(args.cmd)
+    process, exe = benchmark_process(args.cmd, args.guest_output)
     for cpu in cpus:
         cpu.workload = process
         cpu.createThreads()

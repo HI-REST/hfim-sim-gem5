@@ -1,19 +1,24 @@
-"""The SE scripts' process writes the program's output to its own files in
-the outdir, the files the manifest's guest_output names. gem5 is replaced
-by a stand-in. Run with pytest from this directory."""
+"""The SE scripts write the program's output to its own files only when the
+core asks with the manifest's guest_output option; without it the process
+writes into gem5's console, as 23.4.0 does, so a released core that never
+passes the option (hfim 1.18.3 and earlier) reads what it always read.
+gem5 is replaced by a stand-in. Run with pytest from this directory."""
 
+import argparse
 import re
 import sys
 import types
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIGS = ROOT / "integration" / "configs"
 
 
-def test_the_program_writes_to_the_files_the_manifest_names(tmp_path, monkeypatch):
+@pytest.fixture
+def fim_system(monkeypatch):
     m5 = types.ModuleType("m5")
     m5.objects = types.ModuleType("m5.objects")
     m5.util = types.ModuleType("m5.util")
@@ -32,7 +37,40 @@ def test_the_program_writes_to_the_files_the_manifest_names(tmp_path, monkeypatc
     sys.modules.pop("fim_system", None)
     import fim_system
     monkeypatch.setattr(fim_system, "staged_executable", lambda path: "/staged/" + path)
-    process, exe = fim_system.benchmark_process("bench.elf")
-    manifest = yaml.safe_load((ROOT / "manifest.yaml").read_text())
-    assert [process["output"], process["errout"]] == manifest["guest_output"]
+    return fim_system
+
+
+def _manifest():
+    return yaml.safe_load((ROOT / "manifest.yaml").read_text())
+
+
+def _process(fim_system, argv):
+    parser = argparse.ArgumentParser()
+    fim_system.add_common_args(parser)
+    args = parser.parse_args(["--cmd", "bench.elf"] + argv)
+    return fim_system.benchmark_process(args.cmd, args.guest_output)
+
+
+def test_with_the_option_the_program_writes_to_the_files_the_manifest_names(fim_system):
+    declared = _manifest()["guest_output"]
+    assert declared["option"] == fim_system.GUEST_OUTPUT_OPTION
+    process, exe = _process(fim_system, [declared["option"]])
+    assert [process["output"], process["errout"]] == declared["files"]
     assert process["cmd"] == ["bench.elf"] and exe == "/staged/bench.elf"
+
+
+def test_without_it_the_process_is_23_4_0s(fim_system):
+    """The command line of a core that does not know the option, such as
+    hfim 1.18.3: the process keeps gem5's defaults (output and errout to
+    gem5's console), the 23.4.0 process."""
+    process, _ = _process(fim_system, [])
+    assert "output" not in process and "errout" not in process
+    assert process == {"cmd": ["bench.elf"], "executable": "/staged/bench.elf", "env": []}
+
+
+def test_every_se_script_takes_the_option():
+    for script in ("fim_golden.py", "fim_inject.py", "fim_inject_ruby.py"):
+        source = (CONFIGS / script).read_text()
+        assert "add_common_args(parser)" in source or "add_guest_output_arg(parser)" in source, script
+    ruby = (CONFIGS / "fim_inject_ruby.py").read_text()
+    assert "benchmark_process(args.cmd, args.guest_output)" in ruby

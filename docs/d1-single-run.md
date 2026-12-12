@@ -249,11 +249,14 @@ combine` reads each one's results as for a QEMU zone.
 hfim-sim-gem5 23.5.0:
 
 - SE scripts (`fim_system.benchmark_process`, used by `fim_golden.py`,
-  `fim_inject.py` and `fim_inject_ruby.py`): the program's stdout and
-  stderr go to `guest_stdout.txt` and `guest_stderr.txt` in the outdir,
-  which the manifest declares as `guest_output`, so hfim compares an SE
-  run's output without gem5's own lines. Before, the program wrote into
-  gem5's console (`Process.output` was `cout`).
+  `fim_inject.py` and `fim_inject_ruby.py`): with `--guest-output` the
+  program's stdout and stderr go to `guest_stdout.txt` and
+  `guest_stderr.txt` in the outdir, so hfim compares an SE run's output
+  without gem5's own lines. The manifest declares the option and the
+  files as `guest_output`, and a core passes the option only when it
+  reads them. Without the option the program writes into gem5's console
+  (`Process.output` is `cout`), as in 23.4.0, so a released core that
+  predates the option gets the output it always got.
 - `FIMController`: `window_open_at_start`; a0 recorded at the first commit
   of `fim_exit` (`fim_exit_a0` in the dump); the in-place cache flip kept
   so the dump can report `cache_fault`; observable variables read through

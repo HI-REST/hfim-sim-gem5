@@ -23,10 +23,25 @@ from m5.objects import *
 from m5.util import addToPath
 
 
+GUEST_OUTPUT_OPTION = "--guest-output"
+
+
+def add_guest_output_arg(parser):
+    """The option a core passes to have the program's output written to its
+    own files (manifest guest_output). Without it the program writes into
+    gem5's console, as in 23.4.0, so a core that does not ask sees what it
+    always saw."""
+    parser.add_argument(GUEST_OUTPUT_OPTION, dest="guest_output", action="store_true",
+                        help="SE: write the program's stdout and stderr to "
+                             "guest_stdout.txt and guest_stderr.txt in the outdir "
+                             "instead of gem5's console")
+
+
 def add_common_args(parser):
     """Add common CLI arguments shared by golden and inject configs."""
     parser.add_argument("--cmd", type=str, required=True,
                         help="Path to benchmark ELF binary")
+    add_guest_output_arg(parser)
     parser.add_argument("--cpu-type", type=str, default="AtomicSimpleCPU",
                         choices=["AtomicSimpleCPU", "TimingSimpleCPU",
                                  "MinorCPU", "DerivO3CPU"],
@@ -186,27 +201,31 @@ def staged_executable(path):
     return dest
 
 
-# The guest's own output streams, in gem5's outdir (manifest guest_output).
-# gem5's console keeps its banner, the config script's lines and gem5's
-# diagnostics; these files hold only what the program wrote.
+# The guest's own output streams, in gem5's outdir, with --guest-output
+# (manifest guest_output). gem5's console keeps its banner, the config
+# script's lines and gem5's diagnostics; these files hold only what the
+# program wrote.
 GUEST_STDOUT = "guest_stdout.txt"
 GUEST_STDERR = "guest_stderr.txt"
 
 
-def benchmark_process(path):
+def benchmark_process(path, guest_output=False):
     """The SE process of a benchmark, the same on every host, and the path
     gem5 loads it from (staged_executable). gem5 puts argv and the
     environment on the guest's stack, so argv[0] is the ELF's name and the
     environment is empty; with the host path as argv[0], fibonacci reached
     fim_init 428 instructions apart on two hosts.
 
-    The program's stdout and stderr go to GUEST_STDOUT and GUEST_STDERR in
-    the outdir (gem5 resolves a relative name there and creates both files
-    when the process is built), not to gem5's console, so a run's output
-    can be compared with the golden's byte for byte."""
+    With guest_output (--guest-output), the program's stdout and stderr go
+    to GUEST_STDOUT and GUEST_STDERR in the outdir (gem5 resolves a relative
+    name there and creates both files when the process is built), not to
+    gem5's console, so a run's output can be compared with the golden's
+    byte for byte. Without it the process writes into gem5's console, as
+    in 23.4.0: a core that predates the option reads the output there."""
     exe = staged_executable(path)
+    streams = dict(output=GUEST_STDOUT, errout=GUEST_STDERR) if guest_output else {}
     return Process(cmd=[os.path.basename(path)], executable=exe, env=[],
-                   output=GUEST_STDOUT, errout=GUEST_STDERR), exe
+                   **streams), exe
 
 
 def build_system(args):
@@ -275,7 +294,7 @@ def build_system(args):
     system.system_port = system.membus.cpu_side_ports
 
     # Workload (SE mode)
-    process, exe = benchmark_process(args.cmd)
+    process, exe = benchmark_process(args.cmd, args.guest_output)
     system.cpu.workload = process
     system.cpu.createThreads()
     system.workload = SEWorkload.init_compatible(exe)
