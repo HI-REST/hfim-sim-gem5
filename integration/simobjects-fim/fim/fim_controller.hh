@@ -154,6 +154,14 @@ class FIMController : public ProbeListenerObject
     int faultOffset;
     uint8_t faultByte;
     bool faultDirtyAtInj;
+    // The flipped line's data changed after the flip (a store anywhere
+    // in it, a fill or an invalidation; the cache's "Data Update" probe):
+    // the flip may have been overwritten, so it is not reported resident.
+    bool faultLineWritten;
+    ProbeListener *faultLineListener;
+  public:
+    void onCacheDataUpdate(const BaseCache::DataUpdate &update);
+  private:
 
     /* ---- Runtime state ---- */
     uint64_t committedInsts;
