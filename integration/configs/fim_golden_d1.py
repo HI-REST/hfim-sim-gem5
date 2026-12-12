@@ -35,13 +35,13 @@ from d1_board import (build_d1_system, drop_columns, elf_symbols,
                       parse_pokes, run, symbol_addr)
 from d1_run_args import (checkpoint_present, exit_pc, opens_at_checkpoint,
                          parse_observable_vars, run_parser)
-from d1_board import CAUSE_FIM_EXIT
+from d1_board import CAUSE_FIM_EXIT, fail
 
 
 def main():
     args = run_parser("FIM golden run on the D1 board").parse_args()
     if args.observable_vars and not args.stop_at_fim_exit:
-        raise SystemExit("fim_golden_d1: observable_outputs need "
+        fail("fim_golden_d1: observable_outputs need "
                          "--stop-at-fim-exit on the D1 board (the variables "
                          "are read at fim_exit); without it the UART output "
                          "is compared")
@@ -87,14 +87,14 @@ def main():
 
     if stage1:
         cause, _ = run(max_ticks=args.max_ticks)
-        if cause != "fim_exit_at_pc":
-            raise SystemExit("fim_golden_d1: the image never reached %s (%s)"
+        if cause != CAUSE_FIM_EXIT:
+            fail("fim_golden_d1: the image never reached %s (%s)"
                              % (args.checkpoint_symbol, cause))
         m5.checkpoint(args.checkpoint_dir)
         print("fim_golden_d1: checkpoint at %s, tick %d -> %s"
               % (args.checkpoint_symbol, m5.curTick(), args.checkpoint_dir))
         if not checkpoint_present(args.checkpoint_dir):
-            raise SystemExit("fim_golden_d1: no checkpoint written")
+            fail("fim_golden_d1: no checkpoint written")
         sys.stdout.flush()
         sys.stderr.flush()
         exe = os.readlink("/proc/self/exe")
@@ -107,7 +107,7 @@ def main():
                       progress=(system.cpu.totalInsts
                                 if args.stop_at_fim_exit else None))
     if args.stop_at_fim_exit and cause != CAUSE_FIM_EXIT:
-        raise SystemExit("fim_golden_d1: the golden never reached fim_exit "
+        fail("fim_golden_d1: the golden never reached fim_exit "
                          "(%s at tick %d)" % (cause, m5.curTick()))
     out = m5.options.outdir
     open(os.path.join(out, "uart.txt"), "wb").write(text)

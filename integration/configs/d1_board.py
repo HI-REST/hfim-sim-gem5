@@ -18,6 +18,7 @@
 
 import os
 import struct
+import sys
 
 import m5
 from m5.objects import *
@@ -66,14 +67,14 @@ def add_board_args(parser):
 def cpu_class(name):
     key = name.lower()
     if key not in CPU_TYPES:
-        raise SystemExit("d1_board: unknown CPU type %r" % name)
+        fail("d1_board: unknown CPU type %r" % name)
     return getattr(m5.objects, CPU_TYPES[key])
 
 
 def build_d1_system(args, elf):
     """The board, its CPU and the C906 L1. Returns the System."""
     if args.l2_size and not args.no_l2:
-        raise SystemExit(
+        fail(
             "d1_board: the D1 has no L2; drop l2_size from cache_config"
         )
     CPU = cpu_class(args.cpu_type)
@@ -224,7 +225,7 @@ def elf_symbols(path):
     with open(path, "rb") as f:
         data = f.read()
     if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
-        raise SystemExit("d1_board: %s is not an ELF64 little-endian file" % path)
+        fail("d1_board: %s is not an ELF64 little-endian file" % path)
     shoff, = struct.unpack_from("<Q", data, 0x28)
     shentsize, shnum = struct.unpack_from("<HH", data, 0x3A)
     sections = [
@@ -256,7 +257,7 @@ def symbol_addr(symbols, name, what):
     except ValueError:
         pass
     if name not in symbols:
-        raise SystemExit("d1_board: %s symbol %r is not in the ELF" % (what, name))
+        fail("d1_board: %s symbol %r is not in the ELF" % (what, name))
     return symbols[name]
 
 
@@ -272,7 +273,7 @@ def parse_pokes(specs, symbols):
                 pc, size = pc.split(":", 1)
                 size = int(size, 0)
         except ValueError:
-            raise SystemExit("d1_board: --poke %r is not VAR=VALUE@PC[:SIZE]" % spec)
+            fail("d1_board: --poke %r is not VAR=VALUE@PC[:SIZE]" % spec)
         pcs.append(symbol_addr(symbols, pc, "poke PC"))
         addrs.append(symbol_addr(symbols, var, "poke variable"))
         values.append(int(value, 0))
@@ -290,6 +291,16 @@ def terminal_path():
 # Exit causes run() returns, as fim_golden_d1.py / fim_inject_d1.py print
 # them (FIM_EXIT_CAUSE). hfim-core reads "fim_exit" as a run that reached
 # the end of the window and "max_insts" as a hang (hang_icount_factor).
+def fail(message):
+    """End the script with exit status 1 after printing message.
+    gem5 casts the code of a SystemExit to an int in C++: SystemExit with a
+    string aborts gem5 (pybind11 cast_error) and the message is lost."""
+    sys.stdout.flush()
+    sys.stderr.write(message + "\n")
+    sys.stderr.flush()
+    raise SystemExit(1)
+
+
 CAUSE_FIM_EXIT = "fim_exit"
 CAUSE_HANG = "max_insts"
 CAUSE_MAX_TICKS = "max_ticks"
