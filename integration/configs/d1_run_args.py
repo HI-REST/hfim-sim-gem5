@@ -71,6 +71,16 @@ def run_parser(description):
     return parser
 
 
+def refuse_line_stop_in_single_run(args, script):
+    """A single-run image ends at fim_exit; a UART line count could end it
+    earlier, on a line the image logs, and the run would be judged without
+    its result. The two stops are refused together."""
+    if args.stop_at_fim_exit and args.stop_after_lines:
+        fail("%s: --stop-after-lines cannot be combined with "
+             "--stop-at-fim-exit (a single-run image stops at fim_exit)"
+             % script)
+
+
 def checkpoint_present(path):
     import os
 
