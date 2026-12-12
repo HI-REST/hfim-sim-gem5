@@ -75,9 +75,11 @@ campaigns and register faults, where the cache state does not decide the
 outcome; with it a full-system golden still requires the checkpoint.
 
 A fork-based path (one parent runs to each sorted instant and
-`m5.fork()`s the injection) would keep the warm state exactly and skip the
-shared prefix; it needs FIMController to take its fault after the fork,
-and is not part of 23.3.0.
+`m5.fork()`s the injection) would skip the shared prefix but not keep the
+state: `m5.fork()` drains the pipeline first, and the D1 register and
+cache probes show that a drain at the injection instant changes what the
+next load sees. 23.3.0 runs every injection uninterrupted from reset, the
+same path as the golden.
 
 The golden fails when it does not reach `fim_exit`.
 
@@ -87,11 +89,24 @@ The C906 L1D is write-back. At `fim_exit` part of `result` lives only in
 dirty L1D lines; memory holds stale bytes there. A plain DRAM read would
 miss both the program's correct result and a flip in such a line.
 
-In full-system mode the dump reads each variable with a functional access
-through the CPU's own data port (`PortProxy(tc)`), which enters the L1D:
-a line the L1D holds answers with its bytes (dirty or clean), memory
-answers for the rest. That is what a load from the program would return
-at that point. SE runs keep the translating proxy they had.
+In full-system mode the dump reads each variable as a load would at that
+point: the L1D's valid lines answer with their own bytes, dirty or clean,
+and memory answers for the rest. A functional access through the CPU's
+data port (`PortProxy(tc)`) alone is not that: gem5 answers it from a
+dirty line, but forwards it past a clean line and the memory overwrites
+the bytes, so an upset in a clean resident line would read as the golden
+value. The dump therefore reads functionally first and then takes every
+byte the L1D holds in a valid line from the line itself
+(`FIMController.observe_cache`, set to the L1D by the D1 scripts). SE
+runs keep the translating proxy they had.
+
+The dump is taken at the first commit of `fim_exit`, inside the commit
+group: `exitSimLoopNow` only queues the exit, and the 2-wide MinorCPU can
+retire one more instruction before it ends the run. That commit latches
+the window shut: no fault lands after it, and a later commit cannot change
+what was read. A store that committed before `fim_exit` but still waits in
+MinorCPU's store buffer is not in the L1D yet and is not seen; the golden
+reads the same way, so this only hides a flip in such a store's data.
 
 Consequences:
 
@@ -118,6 +133,7 @@ Consequences:
 | no instruction committed for 1 ms of simulated time | timeout |
 | `--max-ticks` | timeout |
 | wall-clock timeout (`timeout: auto`) | timeout |
+| `--stop-after-lines` before fim_exit (printed `max_uart_lines`; the scripts refuse the two flags together) | timeout |
 | any other end before fim_exit (printed `abort (<cause>)`) | crash |
 | after the fault, MinorCPU `fatal: Received error response packet` or the cache assertion `!is_error` (an access nothing answers) | timeout |
 | any other gem5 abort (panic/fatal) | crash |
@@ -151,6 +167,16 @@ A cache flip can still sit in the array at `fim_exit`, never overwritten
 and never evicted, while the result is right. The dump's `cache_fault`
 block says so (`resident`: same line, same tag, the flipped byte unchanged
 since the flip; `dirty`: the line's dirty bit at that point).
+
+`resident` also needs evidence that nothing wrote the line after the flip.
+A store of the very value the flip left would leave the byte unchanged, so
+the final byte alone cannot tell. FIMController listens to the target
+cache's `Data Update` probe once the flip is written; any update of that
+line (a store anywhere in it, an atomic, a refill, an invalidation) sets
+`line_written`, and a written line is never resident. The rule errs toward
+masked: a store to another byte of the same line also ends the latent
+class, as the cache ECC write-scrub does. hfim-core counts a dump without
+`line_written` as no evidence.
 
 The core turns a **masked** row whose flip is resident into
 `latent_dirty` (dirty line: a later writeback would carry the flip to
