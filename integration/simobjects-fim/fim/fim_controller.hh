@@ -122,6 +122,13 @@ class FIMController : public ProbeListenerObject
     const Addr fimExitAddr;
     uint64_t fimInitIcount;
     uint64_t fimExitIcount;
+    // a0 at the first commit of fim_exit: the image's exit code
+    // (0 = ran to the end, 1 = the benchmark detected an error). Read
+    // after that instruction commits; HFIM's fim_exit starts with a
+    // branch on a0, which leaves it unchanged.
+    const bool windowOpenAtStart;
+    bool fimExitA0Valid;
+    int64_t fimExitA0;
     static constexpr uint64_t ICOUNT_UNSET = UINT64_MAX;
 
     /* ---- Run control on committed PCs ---- */
@@ -130,6 +137,14 @@ class FIMController : public ProbeListenerObject
     struct Poke { Addr pc; Addr addr; uint64_t value; uint8_t size; };
     std::vector<Poke> pokes;
     void applyPoke(const Poke &poke);
+
+    /* ---- The in-place cache flip, kept to tell at the end of the run
+     * whether the flipped bit is still in the array (a latent fault) ---- */
+    CacheBlk *faultBlk;
+    Addr faultBlkAddr;
+    int faultOffset;
+    uint8_t faultByte;
+    bool faultDirtyAtInj;
 
     /* ---- Runtime state ---- */
     uint64_t committedInsts;
