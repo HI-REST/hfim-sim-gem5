@@ -124,6 +124,9 @@ platforms:                 # what each platform's scripts accept; hfim stops a
 runtime:
   docker:
     image: hfim-sim-gem5:23.6.0
+    prebuilt:
+      ref: ghcr.io/hi-rest/hfim-sim-gem5@sha256:6d0b495fdd47e63e5e506cb8cfec81b68f68da6cadc104878a32c71fbee5df02
+      platforms: [linux/amd64, linux/arm64]
     binary:
       gem5: /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt
       gem5-ruby: /opt/hfim-sim-gem5/gem5/build/RISCV_MESI_Two_Level/gem5.opt
