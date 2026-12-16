@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+#
+# Include this file from a D1 campaign to select the measured Nezha bus
+# and memory settings. The parent campaign supplies the run controls.
+#
+# A campaign's own gem5_args replaces this entire list. To add an option,
+# state the complete list as _timing-single-run.yaml does.
+
+simulator_backend: gem5
+gem5_platform: d1
+gem5_args:
+  - --axi-divider=2           # CPU AXI port at CPU / 2
+  - --dram-bus-clock=396MHz   # PLL_DDR / 4
+  - --dram-ranks=2
+  - --dram-device-width=16
+  - --dram-tck=1263ps

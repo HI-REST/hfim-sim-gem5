@@ -3,7 +3,7 @@ name: hfim-sim-gem5
 description: >-
   gem5 23.0 (the nv-gem5 fork with NVMain) and HFIM's fault injectors, with
   the classic and the Ruby memory systems; runs gem5-se benchmarks.
-version: 23.5.0            # nv-gem5 v23.0 fork + FIM injector; bump major when the
+version: 23.6.0            # nv-gem5 v23.0 fork + FIM injector; bump major when the
                            # injector contract (report shape, params) changes
                            # 23.0.2: the Ruby route reads a physical address
                            # (was passing a virtual one) and walks past
@@ -67,6 +67,29 @@ version: 23.5.0            # nv-gem5 v23.0 fork + FIM injector; bump major when 
                            # gem5's console (guest_output below); without
                            # it they write as 23.4.0 does, so an older core
                            # reads what it always read.
+                           # 23.6.0: the D1 board takes an opt-in C906
+                           # timing model, --cpu-type=C906MinorCPU (core,
+                           # decoder and L1 timing only). MinorCPU, its
+                           # aliases and no CPU option keep 23.5.0's
+                           # generic MinorCPU at a 1GHz default clock.
+                           # Board values are separate options, absent by
+                           # default: --axi-divider (the C906 AXI port)
+                           # and --dram-bus-clock, --dram-ranks,
+                           # --dram-device-width, --dram-tck (a DDR3
+                           # channel on the D1's 16-bit interface, all
+                           # four or none). The calibrated Nezha machine
+                           # is C906MinorCPU at --cpu-clock=1008MHz with
+                           # --axi-divider=2 --dram-bus-clock=396MHz
+                           # --dram-ranks=2 --dram-device-width=16
+                           # --dram-tck=1263ps; a C906MinorCPU run prints
+                           # whether it is that machine. Invalid values
+                           # stop the script before it builds. A single
+                           # run also reads MinorCPU's pending committed
+                           # stores at fim_exit, so results can differ
+                           # from 23.5.0 on the generic machine too.
+                           # Rebuild D1 goldens, measure both L1 targets
+                           # afresh and keep earlier D1 results separate
+                           # (docs/d1-single-run.md).
 core: ">=1.1,<2"           # hfim versions this simulator is built against
 backends: [gem5, gem5-ruby]
 guest_output:              # SE (since 23.5.0): a core that passes `option` to the
@@ -100,10 +123,7 @@ platforms:                 # what each platform's scripts accept; hfim stops a
     # them without it.
 runtime:
   docker:
-    image: hfim-sim-gem5:23.5.0
-    prebuilt:
-      ref: ghcr.io/hi-rest/hfim-sim-gem5@sha256:3091b375f58f0c62c8e47b2e276944595388cbdcc0c34aa514657a178de05bda
-      platforms: [linux/amd64, linux/arm64]
+    image: hfim-sim-gem5:23.6.0
     binary:
       gem5: /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt
       gem5-ruby: /opt/hfim-sim-gem5/gem5/build/RISCV_MESI_Two_Level/gem5.opt

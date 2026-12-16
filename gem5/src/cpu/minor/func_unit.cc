@@ -69,6 +69,7 @@ MinorFUTiming::MinorFUTiming(
     suppress(params.suppress),
     extraCommitLat(params.extraCommitLat),
     extraCommitLatExpr(params.extraCommitLatExpr),
+    postCommitLat(params.postCommitLat),
     extraAssumedLat(params.extraAssumedLat),
     srcRegsRelativeLats(params.srcRegsRelativeLats),
     opClasses(params.opClasses)

@@ -116,6 +116,10 @@ class CoherentXBar(BaseXBar):
     # The coherent crossbar additionally has snoop responses that are
     # forwarded after a specific latency.
     snoop_response_latency = Param.Cycles("Snoop response latency")
+    response_from_arrival = Param.Bool(
+        False,
+        "Start payload occupancy at arrival on a zero-latency local arbiter",
+    )
 
     # An optional snoop filter
     snoop_filter = Param.SnoopFilter(NULL, "Selected snoop filter")

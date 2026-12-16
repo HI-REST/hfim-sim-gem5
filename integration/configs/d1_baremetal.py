@@ -8,6 +8,12 @@
 #            [--no-caches] [--lines N] [--max-seconds S]
 #            [--fim-report R --fim-at-inst N --fim-cache-addr A ...]
 #
+# The calibrated Nezha machine (d1_board.py, docs/d1-single-run.md):
+#
+#   --cpu-type C906MinorCPU --cpu-clock 1008MHz --axi-divider 2
+#   --dram-bus-clock 396MHz --dram-ranks 2 --dram-device-width 16
+#   --dram-tck 1263ps
+#
 # The run stops after --lines UART lines (a line is one '\n') or after
 # --max-seconds of simulated time. UART output is in <outdir>/uart.txt and,
 # as gem5 writes it, in <outdir>/system.platform.terminal.

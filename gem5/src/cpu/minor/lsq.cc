@@ -37,6 +37,7 @@
 
 #include "cpu/minor/lsq.hh"
 
+#include <algorithm>
 #include <iomanip>
 #include <sstream>
 
@@ -716,6 +717,58 @@ LSQ::SplitDataRequest::sendNextFragmentToTranslation()
         BaseMMU::Read : BaseMMU::Write));
 }
 
+// A write can already be reflected in L1D while the response is on its
+// way back. Never replace such bytes, which may have changed since then.
+static void
+forwardPendingWrite(const Packet *pkt, Addr addr, uint8_t *dst, size_t size)
+{
+    if (!pkt || (pkt->cmd != MemCmd::WriteReq &&
+                 pkt->cmd != MemCmd::WriteLineReq) ||
+        !pkt->hasData() || pkt->req->isCacheMaintenance() ||
+        pkt->req->isLocalAccess())
+        return;
+
+    const Addr store = pkt->getAddr();
+    const Addr common = std::max(addr, store);
+    const Addr src_off = common - store;
+    const Addr dst_off = common - addr;
+    if (src_off >= pkt->getSize() || dst_off >= size)
+        return;
+    const size_t count = std::min<size_t>(pkt->getSize() - src_off,
+                                          size - dst_off);
+    const auto *src = pkt->getConstPtr<uint8_t>();
+    for (size_t i = 0; i < count; ++i) {
+        if (!pkt->isMaskedWrite() || pkt->req->getByteEnable()[src_off + i])
+            dst[dst_off + i] = src[src_off + i];
+    }
+}
+
+void
+LSQ::LSQRequest::forwardStore(Addr addr, uint8_t *dst, size_t size) const
+{
+    forwardPendingWrite(packet, addr, dst, size);
+}
+
+void
+LSQ::SplitDataRequest::forwardStore(Addr addr, uint8_t *dst, size_t size) const
+{
+    // Each fragment has its own physical address and completion state.
+    for (const auto *pkt : fragmentPackets)
+        forwardPendingWrite(pkt, addr, dst, size);
+}
+
+void
+LSQ::forwardBufferedStores(ThreadID tid, Addr addr, uint8_t *dst,
+                           size_t size) const
+{
+    // The buffer contains committed instructions only. Apply them oldest
+    // first so younger overlapping writes win on each enabled byte.
+    for (const auto *slot : storeBuffer.slots) {
+        if (!slot->isLoad && !slot->skipped && slot->inst->id.threadId == tid)
+            slot->forwardStore(addr, dst, size);
+    }
+}
+
 bool
 LSQ::StoreBuffer::canInsert() const
 {
@@ -1106,6 +1159,9 @@ LSQ::tryToSendToTransfers(LSQRequestPtr request)
                  *  repurpose this request's packet into a response packet */
                 storeBuffer.forwardStoreData(request, forwarding_slot);
                 request->packet->makeResponse();
+                if (request->inst->loadForwardDelay != Cycles(0))
+                    request->inst->loadForwardAt =
+                        cpu.curCycle() + request->inst->loadForwardDelay;
 
                 /* Just move between queues, no access */
                 do_access = false;
@@ -1214,6 +1270,12 @@ LSQ::tryToSend(LSQRequestPtr request)
                 request->setState(LSQRequest::RequestIssuing);
         } else if (dcachePort.sendTimingReq(packet)) {
             DPRINTF(MinorMem, "Sent data memory request\n");
+
+            // The final accepted fragment determines the earliest
+            // forwarding edge. A rejected request produces no value.
+            if (request->inst->loadForwardDelay != Cycles(0))
+                request->inst->loadForwardAt =
+                    cpu.curCycle() + request->inst->loadForwardDelay;
 
             numAccessesInMemorySystem++;
 

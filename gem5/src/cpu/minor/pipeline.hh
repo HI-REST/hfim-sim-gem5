@@ -77,6 +77,9 @@ class Pipeline : public Ticked
     /** Allow cycles to be skipped when the pipeline is idle */
     bool allow_idling;
 
+    /** Decode consumes the current Fetch2 result on a shared stage. */
+    const bool decodeWithFetch2;
+
     Latch<ForwardLineData> f1ToF2;
     Latch<BranchData> f2ToF1;
     Latch<ForwardInstData> f2ToD;
@@ -136,6 +139,9 @@ class Pipeline : public Ticked
     MinorCPU::MinorCPUPort &getInstPort();
     /** Return the DcachePort belonging to Execute for the CPU */
     MinorCPU::MinorCPUPort &getDataPort();
+
+    /** Read-only view for same-thread architectural observations. */
+    const LSQ &getLSQ() { return execute.getLSQ(); }
 
     /** To give the activity recorder to the CPU */
     MinorActivityRecorder *getActivityRecorder() { return &activityRecorder; }

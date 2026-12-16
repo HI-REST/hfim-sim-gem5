@@ -110,11 +110,10 @@ def parse_observable_vars(spec):
 
 def arm_single_run(fim, system, args, symbols):
     """Make fim end a --stop-at-fim-exit run at the first commit of
-    fim_exit and read the observable variables there, as a load at that
-    instruction would see them: the L1D's valid bytes over memory
-    (FIMController observe_cache). A board built with --no-caches has no
-    L1D; memory then holds every byte, and observe_cache keeps its
-    default, no cache."""
+    fim_exit and read the observable variables as a load would see them.
+    FIMController reads memory and overlays any valid bytes in the L1D.
+    Minor supplies committed stores still waiting in its store buffer,
+    including when --no-caches leaves observe_cache unset."""
     from d1_board import cache_of
 
     fim.fim_exit_addr = fim.exit_at_pc = exit_pc(args, symbols)

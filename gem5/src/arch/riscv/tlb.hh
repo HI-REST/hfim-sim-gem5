@@ -33,8 +33,10 @@
 #define __ARCH_RISCV_TLB_HH__
 
 #include <list>
+#include <memory>
 
 #include "arch/generic/tlb.hh"
+#include "arch/riscv/c906_bare_dtlb.hh"
 #include "arch/riscv/isa.hh"
 #include "arch/riscv/pagetable.hh"
 #include "arch/riscv/pma_checker.hh"
@@ -70,6 +72,7 @@ class TLB : public BaseTLB
     uint64_t lruSeq;
 
     Walker *walker;
+    std::unique_ptr<C906BareDTLB> bareData;
 
     struct TlbStats : public statistics::Group
     {

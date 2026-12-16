@@ -119,6 +119,7 @@ class MinorFUTiming: public SimObject
      *  the pipeline */
     Cycles extraCommitLat;
     TimingExpr *extraCommitLatExpr;
+    Cycles postCommitLat;
 
     /** Extra delay that results should show in the scoreboard after
      *  leaving the pipeline.  If set to Cycles(0) for memory references,

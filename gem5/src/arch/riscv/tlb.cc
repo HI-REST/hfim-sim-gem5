@@ -45,6 +45,7 @@
 #include "base/inifile.hh"
 #include "base/str.hh"
 #include "base/trace.hh"
+#include "cpu/base.hh"
 #include "cpu/thread_context.hh"
 #include "debug/TLB.hh"
 #include "debug/TLBVerbose.hh"
@@ -82,6 +83,8 @@ TLB::TLB(const Params &p) :
 
     walker = p.walker;
     walker->setTLB(this);
+    if (p.c906_bare_dtlb)
+        bareData = std::make_unique<C906BareDTLB>();
 }
 
 Walker *
@@ -173,6 +176,12 @@ void
 TLB::demapPage(Addr vpn, uint64_t asid)
 {
     asid &= 0xFFFF;
+    if (bareData && vpn)
+        bareData->invalidate(vpn);
+    else if (bareData && asid)
+        // The bare timing table has no ASID tags. An all-page
+        // invalidation cannot leave any of its entries behind.
+        bareData->flush();
 
     if (vpn == 0 && asid == 0)
         flushAll();
@@ -199,6 +208,8 @@ TLB::demapPage(Addr vpn, uint64_t asid)
 void
 TLB::flushAll()
 {
+    if (bareData)
+        bareData->flush();
     DPRINTF(TLB, "flushAll()\n");
     for (size_t i = 0; i < size; i++) {
         if (tlb[i].trieHandle)
@@ -417,6 +428,21 @@ TLB::translateTiming(const RequestPtr &req, ThreadContext *tc,
     bool delayed;
     assert(translation);
     Fault fault = translate(req, tc, translation, mode, delayed);
+    if (bareData && !delayed && fault == NoFault && FullSystem &&
+        mode != BaseMMU::Execute && getMemPriv(tc, mode) == PrivilegeMode::PRV_M) {
+        const Tick done = bareData->ready(req->getPaddr(), curTick(),
+                                           tc->getCpuPtr()->clockPeriod());
+        if (done > curTick()) {
+            DPRINTF(TLB, "C906 bare data lookup %#x ready at %llu\n",
+                    req->getPaddr(), done);
+            translation->markDelayed();
+            schedule(new EventFunctionWrapper(
+                [translation, req, tc, mode] {
+                    translation->finish(NoFault, req, tc, mode);
+                }, name() + ".bareData", true), done);
+            return;
+        }
+    }
     if (!delayed)
         translation->finish(fault, req, tc, mode);
     else

@@ -51,6 +51,7 @@
 #include "base/named.hh"
 #include "cpu/base.hh"
 #include "cpu/minor/buffers.hh"
+#include "cpu/minor/c906_btb.hh"
 #include "cpu/minor/cpu.hh"
 #include "cpu/minor/pipe_data.hh"
 #include "mem/packet.hh"
@@ -139,6 +140,7 @@ class Fetch1 : public Named
 
         /** PC to fixup with line address */
         Addr pc;
+        Addr earlyTarget = MaxAddr;
 
         /** Fill in a fault if one happens during fetch, check this by
          *  picking apart the response packet */
@@ -205,6 +207,7 @@ class Fetch1 : public Named
 
     /** Interface to reserve space in the next stage */
     std::vector<InputBuffer<ForwardLineData>> &nextStageReserve;
+    const C906BTB &targetBuffer;
 
     /** IcachePort to pass to the CPU.  Fetch1 is the only module that uses
      *  it. */
@@ -389,7 +392,8 @@ class Fetch1 : public Named
         Latch<BranchData>::Output inp_,
         Latch<ForwardLineData>::Input out_,
         Latch<BranchData>::Output prediction_,
-        std::vector<InputBuffer<ForwardLineData>> &next_stage_input_buffer);
+        std::vector<InputBuffer<ForwardLineData>> &next_stage_input_buffer,
+        const C906BTB &target_buffer);
 
   public:
     /** Returns the IcachePort owned by this Fetch1 */

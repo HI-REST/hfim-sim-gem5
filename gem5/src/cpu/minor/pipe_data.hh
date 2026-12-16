@@ -202,6 +202,9 @@ class ForwardLineData /* : public ReportIF, public BubbleIF */
     /** Address of this line of data */
     Addr fetchAddr;
 
+    /** Speculative next fetch address, checked when this word decodes. */
+    Addr earlyTarget = MaxAddr;
+
     /** Explicit line width, don't rely on data.size */
     unsigned int lineWidth = 0;
 
@@ -225,6 +228,7 @@ class ForwardLineData /* : public ReportIF, public BubbleIF */
     ForwardLineData(const ForwardLineData &other) :
         bubbleFlag(other.bubbleFlag), lineBaseAddr(other.lineBaseAddr),
         pc(other.pc->clone()), fetchAddr(other.fetchAddr),
+        earlyTarget(other.earlyTarget),
         lineWidth(other.lineWidth), fault(other.fault), id(other.id),
         line(other.line), packet(other.packet)
     {}
@@ -235,6 +239,7 @@ class ForwardLineData /* : public ReportIF, public BubbleIF */
         lineBaseAddr = other.lineBaseAddr;
         set(pc, other.pc);
         fetchAddr = other.fetchAddr;
+        earlyTarget = other.earlyTarget;
         lineWidth = other.lineWidth;
         fault = other.fault;
         id = other.id;

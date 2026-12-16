@@ -56,6 +56,9 @@ class RiscvTLB(BaseTLB):
     cxx_header = "arch/riscv/tlb.hh"
 
     size = Param.Int(64, "TLB size")
+    c906_bare_dtlb = Param.Bool(
+        False, "Time the C906 data micro-TLB in machine mode"
+    )
     walker = Param.RiscvPagetableWalker(
         RiscvPagetableWalker(), "page table walker"
     )

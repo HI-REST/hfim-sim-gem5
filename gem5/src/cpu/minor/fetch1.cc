@@ -63,13 +63,15 @@ Fetch1::Fetch1(const std::string &name_,
     Latch<BranchData>::Output inp_,
     Latch<ForwardLineData>::Input out_,
     Latch<BranchData>::Output prediction_,
-    std::vector<InputBuffer<ForwardLineData>> &next_stage_input_buffer) :
+    std::vector<InputBuffer<ForwardLineData>> &next_stage_input_buffer,
+    const C906BTB &target_buffer) :
     Named(name_),
     cpu(cpu_),
     inp(inp_),
     out(out_),
     prediction(prediction_),
     nextStageReserve(next_stage_input_buffer),
+    targetBuffer(target_buffer),
     icachePort(name_ + ".icache_port", *this, cpu_),
     lineSnap(params.fetch1LineSnapWidth),
     maxLineWidth(params.fetch1LineWidth),
@@ -99,6 +101,14 @@ Fetch1::Fetch1(const std::string &name_,
     }
 
     size_t inst_size = cpu.threads[0]->decoder->moreBytesSize();
+
+    fatal_if(targetBuffer.enabled && (params.numThreads != 1 ||
+             params.decodeInputWidth != 1 || lineSnap != 4 ||
+             maxLineWidth != 4 || inst_size != 4 ||
+             params.fetch1ToFetch2BackwardDelay != Cycles(0)),
+             "%s: fetch1C906BTB needs a single thread, scalar decode, "
+             "aligned four-byte fetches and immediate prediction feedback",
+             name_);
 
     /* These assertions should be copied to the Python config. as well */
     if ((lineSnap % inst_size) != 0) {
@@ -171,6 +181,8 @@ Fetch1::fetchLine(ThreadID tid)
 
     FetchRequestPtr request = new FetchRequest(*this, request_id,
             thread.fetchAddr);
+    const Addr early_target = targetBuffer.lookup(thread.fetchAddr);
+    request->earlyTarget = early_target;
 
     DPRINTF(Fetch, "Inserting fetch into the fetch queue "
         "%s addr: 0x%x pc: %s line_offset: %d request_size: %d\n",
@@ -204,7 +216,10 @@ Fetch1::fetchLine(ThreadID tid)
     /* Step the PC for the next line onto the line aligned next address.
      * Note that as instructions can span lines, this PC is only a
      * reliable 'new' PC if the next line has a new stream sequence number. */
-    thread.fetchAddr = aligned_pc + request_size;
+    // Keep the original stream and prediction numbers until Fetch2
+    // validates this guess. The target still makes a real I-cache request.
+    thread.fetchAddr = early_target == MaxAddr ?
+        aligned_pc + request_size : early_target;
 }
 
 std::ostream &
@@ -552,6 +567,7 @@ Fetch1::processResponse(Fetch1::FetchRequestPtr response,
     set(line.pc, thread.pc);
     /* Set fetch address to virtual address */
     line.fetchAddr = response->pc;
+    line.earlyTarget = response->earlyTarget;
     /* Set the lineBase, which is a sizeof(MachInst) aligned address <=
      *  pc.instAddr() */
     line.lineBaseAddr = response->request->getVaddr();

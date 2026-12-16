@@ -83,6 +83,8 @@ class BaseISA : public SimObject
 
     virtual uint64_t getExecutingAsid() const { return 0; }
     virtual bool inUserMode() const = 0;
+    /// True if the current ISA state prohibits floating-point operations.
+    virtual bool floatingPointDisabled() const { return false; }
     virtual void copyRegsFrom(ThreadContext *src) = 0;
 
     virtual void resetThread() { panic("Thread reset not implemented."); }

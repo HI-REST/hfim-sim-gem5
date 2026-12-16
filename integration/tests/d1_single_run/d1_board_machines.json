@@ -1,0 +1,3409 @@
+{
+ "about": "Machines recorded by gem5_stub.machine() from two earlier d1_board.py builders, for test_d1_board.py. Regenerate only from those builders, never from the current one.",
+ "builders": {
+  "23.5.0": {
+   "sha256": "541923bdd956d66b901524286656f69fa7f3e375394bd7135eb4a1f96c1de77a",
+   "source": "integration/configs/d1_board.py at 9667222778fc6632bb84d2500699be490d782c2f (hfim-sim-gem5 23.5.0)"
+  },
+  "fs23": {
+   "sha256": "094b4340d646c7f1d4b5c68d3aaa26a1779913c4b0c4ccef5a92c7f8dd4d38fa",
+   "source": "the pre-edit integration/configs/d1_board.py of the D1.1 study (packaging/sim04), the fs23 machine; it gave MinorCPU the C906 timing"
+  }
+ },
+ "runs": [
+  {
+   "argv": [],
+   "builder": "23.5.0",
+   "machine": {
+    "system": {
+     "bridge": "@system.bridge",
+     "cache_line_size": 64,
+     "clk_domain": "@system.clk_domain",
+     "cpu": "@system.cpu",
+     "cpu_clk_domain": "@system.cpu_clk_domain",
+     "iobus": "@system.iobus",
+     "mem_ctrl": "@system.mem_ctrl",
+     "mem_mode": "timing",
+     "mem_ranges": [
+      "range:1073741824:2147483648"
+     ],
+     "membus": "@system.membus",
+     "platform": "@system.platform",
+     "system_port": "port:system.membus.cpu_side_ports",
+     "type": "System",
+     "workload": "@system.workload"
+    },
+    "system.bridge": {
+     "cpu_side_port": "port:system.membus.mem_side_ports",
+     "delay": "ticks:50000",
+     "mem_side_port": "port:system.iobus.cpu_side_ports",
+     "ranges": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ],
+     "type": "Bridge"
+    },
+    "system.clk_domain": {
+     "clock": "ticks:10000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.clk_domain.voltage_domain"
+    },
+    "system.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.cpu": {
+     "calls": [
+      [
+       "connectUncachedPorts",
+       "port:system.membus.cpu_side_ports",
+       "port:system.membus.mem_side_ports"
+      ]
+     ],
+     "clk_domain": "@system.cpu_clk_domain",
+     "cpu_id": 0,
+     "dcache": "@system.cpu.dcache",
+     "dcache_port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "decoder": [
+      "@system.cpu.decoder"
+     ],
+     "executeFuncUnits": "@system.cpu.executeFuncUnits",
+     "icache": "@system.cpu.icache",
+     "icache_port": "port:system.cpu.icache.cpu_side",
+     "interrupts": [
+      "@system.cpu.interrupts"
+     ],
+     "isa": [
+      "@system.cpu.isa"
+     ],
+     "l1d_xbar": "@system.cpu.l1d_xbar",
+     "mmu": "@system.cpu.mmu",
+     "type": "RiscvMinorCPU"
+    },
+    "system.cpu.dcache": {
+     "assoc": 4,
+     "data_latency": 1,
+     "mem_side": "port:system.membus.cpu_side_ports",
+     "mshrs": 4,
+     "prefetcher": "@system.cpu.dcache.prefetcher",
+     "replacement_policy": "@system.cpu.dcache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache"
+    },
+    "system.cpu.dcache.prefetcher": {
+     "degree": 2,
+     "on_miss": true,
+     "type": "StridePrefetcher"
+    },
+    "system.cpu.dcache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.decoder": {
+     "isa": "@system.cpu.isa",
+     "type": "RiscvDecoder"
+    },
+    "system.cpu.executeFuncUnits": {
+     "funcUnits": [
+      "@system.cpu.executeFuncUnits.funcUnits0",
+      "@system.cpu.executeFuncUnits.funcUnits1",
+      "@system.cpu.executeFuncUnits.funcUnits2",
+      "@system.cpu.executeFuncUnits.funcUnits3",
+      "@system.cpu.executeFuncUnits.funcUnits4",
+      "@system.cpu.executeFuncUnits.funcUnits5",
+      "@system.cpu.executeFuncUnits.funcUnits6",
+      "@system.cpu.executeFuncUnits.funcUnits7",
+      "@system.cpu.executeFuncUnits.funcUnits8"
+     ],
+     "type": "MinorFUPool"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits0.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits1.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits2.timings"
+     ],
+     "type": "MinorDefaultIntMulFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits3": {
+     "type": "MinorDefaultIntDivFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits4.timings"
+     ],
+     "type": "MinorDefaultFloatSimdFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits5.timings"
+     ],
+     "type": "MinorDefaultPredFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits6.timings"
+     ],
+     "type": "MinorDefaultMemFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits7": {
+     "type": "MinorDefaultMiscFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits8": {
+     "type": "MinorDefaultVecFU"
+    },
+    "system.cpu.icache": {
+     "assoc": 2,
+     "data_latency": 1,
+     "is_read_only": true,
+     "mem_side": "port:system.membus.cpu_side_ports",
+     "mshrs": 4,
+     "prefetcher": "@system.cpu.icache.prefetcher",
+     "replacement_policy": "@system.cpu.icache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache",
+     "writeback_clean": false
+    },
+    "system.cpu.icache.prefetcher": {
+     "degree": 1,
+     "on_miss": true,
+     "type": "TaggedPrefetcher"
+    },
+    "system.cpu.icache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.interrupts": {
+     "type": "RiscvInterrupts"
+    },
+    "system.cpu.isa": {
+     "type": "RiscvISA"
+    },
+    "system.cpu.l1d_xbar": {
+     "forward_latency": 0,
+     "frontend_latency": 0,
+     "mem_side_ports": "port:system.cpu.dcache.cpu_side",
+     "response_latency": 0,
+     "snoop_response_latency": 0,
+     "type": "L2XBar"
+    },
+    "system.cpu.mmu": {
+     "dtb": "@system.cpu.mmu.dtb",
+     "itb": "@system.cpu.mmu.itb",
+     "pma_checker": "@system.cpu.mmu.pma_checker",
+     "type": "RiscvMMU"
+    },
+    "system.cpu.mmu.dtb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.dtb.walker"
+    },
+    "system.cpu.mmu.dtb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.itb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.itb.walker"
+    },
+    "system.cpu.mmu.itb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.pma_checker": {
+     "type": "PMAChecker",
+     "uncacheable": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ]
+    },
+    "system.cpu_clk_domain": {
+     "clock": "ticks:1000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.cpu_clk_domain.voltage_domain"
+    },
+    "system.cpu_clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.iobus": {
+     "type": "IOXBar"
+    },
+    "system.mem_ctrl": {
+     "dram": "@system.mem_ctrl.dram",
+     "port": "port:system.membus.mem_side_ports",
+     "type": "MemCtrl"
+    },
+    "system.mem_ctrl.dram": {
+     "range": "range:1073741824:2147483648",
+     "type": "DDR3_1600_8x8"
+    },
+    "system.membus": {
+     "badaddr_responder": "@system.membus.badaddr_responder",
+     "default": "port:system.membus.badaddr_responder.pio",
+     "type": "SystemXBar"
+    },
+    "system.membus.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.platform": {
+     "ccu": "@system.platform.ccu",
+     "clint": "@system.platform.clint",
+     "gpio": "@system.platform.gpio",
+     "plic": "@system.platform.plic",
+     "rtc": "@system.platform.rtc",
+     "terminal": "@system.platform.terminal",
+     "timer": "@system.platform.timer",
+     "type": "AllwinnerD1Platform",
+     "uart0": "@system.platform.uart0"
+    },
+    "system.platform.ccu": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33558528,
+     "pio_size": 4096,
+     "read_set_below": 256,
+     "read_set_mask": 268435456,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.clint": {
+     "int_pin": "port:system.platform.rtc.int_pin",
+     "num_threads": 1,
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 335544320,
+     "type": "Clint"
+    },
+    "system.platform.gpio": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33554432,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.plic": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 268435456,
+     "pio_size": 67108864,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.rtc": {
+     "frequency": "ticks:41667",
+     "type": "RiscvRTC"
+    },
+    "system.platform.terminal": {
+     "outfile": "file",
+     "type": "Terminal"
+    },
+    "system.platform.timer": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33882112,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.uart0": {
+     "device": "@system.platform.terminal",
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 38797312,
+     "type": "AllwinnerD1Uart"
+    },
+    "system.workload": {
+     "bootloader": "image.elf",
+     "type": "RiscvBareMetal"
+    }
+   }
+  },
+  {
+   "argv": [
+    "--cpu-type=AtomicSimpleCPU"
+   ],
+   "builder": "23.5.0",
+   "machine": {
+    "system": {
+     "bridge": "@system.bridge",
+     "cache_line_size": 64,
+     "clk_domain": "@system.clk_domain",
+     "cpu": "@system.cpu",
+     "cpu_clk_domain": "@system.cpu_clk_domain",
+     "iobus": "@system.iobus",
+     "mem_ctrl": "@system.mem_ctrl",
+     "mem_mode": "atomic",
+     "mem_ranges": [
+      "range:1073741824:2147483648"
+     ],
+     "membus": "@system.membus",
+     "platform": "@system.platform",
+     "system_port": "port:system.membus.cpu_side_ports",
+     "type": "System",
+     "workload": "@system.workload"
+    },
+    "system.bridge": {
+     "cpu_side_port": "port:system.membus.mem_side_ports",
+     "delay": "ticks:50000",
+     "mem_side_port": "port:system.iobus.cpu_side_ports",
+     "ranges": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ],
+     "type": "Bridge"
+    },
+    "system.clk_domain": {
+     "clock": "ticks:10000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.clk_domain.voltage_domain"
+    },
+    "system.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.cpu": {
+     "calls": [
+      [
+       "connectUncachedPorts",
+       "port:system.membus.cpu_side_ports",
+       "port:system.membus.mem_side_ports"
+      ]
+     ],
+     "clk_domain": "@system.cpu_clk_domain",
+     "cpu_id": 0,
+     "dcache": "@system.cpu.dcache",
+     "dcache_port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "decoder": [
+      "@system.cpu.decoder"
+     ],
+     "icache": "@system.cpu.icache",
+     "icache_port": "port:system.cpu.icache.cpu_side",
+     "interrupts": [
+      "@system.cpu.interrupts"
+     ],
+     "isa": [
+      "@system.cpu.isa"
+     ],
+     "l1d_xbar": "@system.cpu.l1d_xbar",
+     "mmu": "@system.cpu.mmu",
+     "type": "RiscvAtomicSimpleCPU"
+    },
+    "system.cpu.dcache": {
+     "assoc": 4,
+     "data_latency": 1,
+     "mem_side": "port:system.membus.cpu_side_ports",
+     "mshrs": 4,
+     "prefetcher": "@system.cpu.dcache.prefetcher",
+     "replacement_policy": "@system.cpu.dcache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache"
+    },
+    "system.cpu.dcache.prefetcher": {
+     "degree": 2,
+     "on_miss": true,
+     "type": "StridePrefetcher"
+    },
+    "system.cpu.dcache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.decoder": {
+     "isa": "@system.cpu.isa",
+     "type": "RiscvDecoder"
+    },
+    "system.cpu.icache": {
+     "assoc": 2,
+     "data_latency": 1,
+     "is_read_only": true,
+     "mem_side": "port:system.membus.cpu_side_ports",
+     "mshrs": 4,
+     "prefetcher": "@system.cpu.icache.prefetcher",
+     "replacement_policy": "@system.cpu.icache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache",
+     "writeback_clean": false
+    },
+    "system.cpu.icache.prefetcher": {
+     "degree": 1,
+     "on_miss": true,
+     "type": "TaggedPrefetcher"
+    },
+    "system.cpu.icache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.interrupts": {
+     "type": "RiscvInterrupts"
+    },
+    "system.cpu.isa": {
+     "type": "RiscvISA"
+    },
+    "system.cpu.l1d_xbar": {
+     "forward_latency": 0,
+     "frontend_latency": 0,
+     "mem_side_ports": "port:system.cpu.dcache.cpu_side",
+     "response_latency": 0,
+     "snoop_response_latency": 0,
+     "type": "L2XBar"
+    },
+    "system.cpu.mmu": {
+     "dtb": "@system.cpu.mmu.dtb",
+     "itb": "@system.cpu.mmu.itb",
+     "pma_checker": "@system.cpu.mmu.pma_checker",
+     "type": "RiscvMMU"
+    },
+    "system.cpu.mmu.dtb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.dtb.walker"
+    },
+    "system.cpu.mmu.dtb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.itb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.itb.walker"
+    },
+    "system.cpu.mmu.itb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.pma_checker": {
+     "type": "PMAChecker",
+     "uncacheable": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ]
+    },
+    "system.cpu_clk_domain": {
+     "clock": "ticks:1000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.cpu_clk_domain.voltage_domain"
+    },
+    "system.cpu_clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.iobus": {
+     "type": "IOXBar"
+    },
+    "system.mem_ctrl": {
+     "dram": "@system.mem_ctrl.dram",
+     "port": "port:system.membus.mem_side_ports",
+     "type": "MemCtrl"
+    },
+    "system.mem_ctrl.dram": {
+     "range": "range:1073741824:2147483648",
+     "type": "DDR3_1600_8x8"
+    },
+    "system.membus": {
+     "badaddr_responder": "@system.membus.badaddr_responder",
+     "default": "port:system.membus.badaddr_responder.pio",
+     "type": "SystemXBar"
+    },
+    "system.membus.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.platform": {
+     "ccu": "@system.platform.ccu",
+     "clint": "@system.platform.clint",
+     "gpio": "@system.platform.gpio",
+     "plic": "@system.platform.plic",
+     "rtc": "@system.platform.rtc",
+     "terminal": "@system.platform.terminal",
+     "timer": "@system.platform.timer",
+     "type": "AllwinnerD1Platform",
+     "uart0": "@system.platform.uart0"
+    },
+    "system.platform.ccu": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33558528,
+     "pio_size": 4096,
+     "read_set_below": 256,
+     "read_set_mask": 268435456,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.clint": {
+     "int_pin": "port:system.platform.rtc.int_pin",
+     "num_threads": 1,
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 335544320,
+     "type": "Clint"
+    },
+    "system.platform.gpio": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33554432,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.plic": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 268435456,
+     "pio_size": 67108864,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.rtc": {
+     "frequency": "ticks:41667",
+     "type": "RiscvRTC"
+    },
+    "system.platform.terminal": {
+     "outfile": "file",
+     "type": "Terminal"
+    },
+    "system.platform.timer": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33882112,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.uart0": {
+     "device": "@system.platform.terminal",
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 38797312,
+     "type": "AllwinnerD1Uart"
+    },
+    "system.workload": {
+     "bootloader": "image.elf",
+     "type": "RiscvBareMetal"
+    }
+   }
+  },
+  {
+   "argv": [
+    "--cpu-type=TimingSimpleCPU"
+   ],
+   "builder": "23.5.0",
+   "machine": {
+    "system": {
+     "bridge": "@system.bridge",
+     "cache_line_size": 64,
+     "clk_domain": "@system.clk_domain",
+     "cpu": "@system.cpu",
+     "cpu_clk_domain": "@system.cpu_clk_domain",
+     "iobus": "@system.iobus",
+     "mem_ctrl": "@system.mem_ctrl",
+     "mem_mode": "timing",
+     "mem_ranges": [
+      "range:1073741824:2147483648"
+     ],
+     "membus": "@system.membus",
+     "platform": "@system.platform",
+     "system_port": "port:system.membus.cpu_side_ports",
+     "type": "System",
+     "workload": "@system.workload"
+    },
+    "system.bridge": {
+     "cpu_side_port": "port:system.membus.mem_side_ports",
+     "delay": "ticks:50000",
+     "mem_side_port": "port:system.iobus.cpu_side_ports",
+     "ranges": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ],
+     "type": "Bridge"
+    },
+    "system.clk_domain": {
+     "clock": "ticks:10000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.clk_domain.voltage_domain"
+    },
+    "system.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.cpu": {
+     "calls": [
+      [
+       "connectUncachedPorts",
+       "port:system.membus.cpu_side_ports",
+       "port:system.membus.mem_side_ports"
+      ]
+     ],
+     "clk_domain": "@system.cpu_clk_domain",
+     "cpu_id": 0,
+     "dcache": "@system.cpu.dcache",
+     "dcache_port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "decoder": [
+      "@system.cpu.decoder"
+     ],
+     "icache": "@system.cpu.icache",
+     "icache_port": "port:system.cpu.icache.cpu_side",
+     "interrupts": [
+      "@system.cpu.interrupts"
+     ],
+     "isa": [
+      "@system.cpu.isa"
+     ],
+     "l1d_xbar": "@system.cpu.l1d_xbar",
+     "mmu": "@system.cpu.mmu",
+     "type": "RiscvTimingSimpleCPU"
+    },
+    "system.cpu.dcache": {
+     "assoc": 4,
+     "data_latency": 1,
+     "mem_side": "port:system.membus.cpu_side_ports",
+     "mshrs": 4,
+     "prefetcher": "@system.cpu.dcache.prefetcher",
+     "replacement_policy": "@system.cpu.dcache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache"
+    },
+    "system.cpu.dcache.prefetcher": {
+     "degree": 2,
+     "on_miss": true,
+     "type": "StridePrefetcher"
+    },
+    "system.cpu.dcache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.decoder": {
+     "isa": "@system.cpu.isa",
+     "type": "RiscvDecoder"
+    },
+    "system.cpu.icache": {
+     "assoc": 2,
+     "data_latency": 1,
+     "is_read_only": true,
+     "mem_side": "port:system.membus.cpu_side_ports",
+     "mshrs": 4,
+     "prefetcher": "@system.cpu.icache.prefetcher",
+     "replacement_policy": "@system.cpu.icache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache",
+     "writeback_clean": false
+    },
+    "system.cpu.icache.prefetcher": {
+     "degree": 1,
+     "on_miss": true,
+     "type": "TaggedPrefetcher"
+    },
+    "system.cpu.icache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.interrupts": {
+     "type": "RiscvInterrupts"
+    },
+    "system.cpu.isa": {
+     "type": "RiscvISA"
+    },
+    "system.cpu.l1d_xbar": {
+     "forward_latency": 0,
+     "frontend_latency": 0,
+     "mem_side_ports": "port:system.cpu.dcache.cpu_side",
+     "response_latency": 0,
+     "snoop_response_latency": 0,
+     "type": "L2XBar"
+    },
+    "system.cpu.mmu": {
+     "dtb": "@system.cpu.mmu.dtb",
+     "itb": "@system.cpu.mmu.itb",
+     "pma_checker": "@system.cpu.mmu.pma_checker",
+     "type": "RiscvMMU"
+    },
+    "system.cpu.mmu.dtb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.dtb.walker"
+    },
+    "system.cpu.mmu.dtb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.itb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.itb.walker"
+    },
+    "system.cpu.mmu.itb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.pma_checker": {
+     "type": "PMAChecker",
+     "uncacheable": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ]
+    },
+    "system.cpu_clk_domain": {
+     "clock": "ticks:1000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.cpu_clk_domain.voltage_domain"
+    },
+    "system.cpu_clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.iobus": {
+     "type": "IOXBar"
+    },
+    "system.mem_ctrl": {
+     "dram": "@system.mem_ctrl.dram",
+     "port": "port:system.membus.mem_side_ports",
+     "type": "MemCtrl"
+    },
+    "system.mem_ctrl.dram": {
+     "range": "range:1073741824:2147483648",
+     "type": "DDR3_1600_8x8"
+    },
+    "system.membus": {
+     "badaddr_responder": "@system.membus.badaddr_responder",
+     "default": "port:system.membus.badaddr_responder.pio",
+     "type": "SystemXBar"
+    },
+    "system.membus.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.platform": {
+     "ccu": "@system.platform.ccu",
+     "clint": "@system.platform.clint",
+     "gpio": "@system.platform.gpio",
+     "plic": "@system.platform.plic",
+     "rtc": "@system.platform.rtc",
+     "terminal": "@system.platform.terminal",
+     "timer": "@system.platform.timer",
+     "type": "AllwinnerD1Platform",
+     "uart0": "@system.platform.uart0"
+    },
+    "system.platform.ccu": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33558528,
+     "pio_size": 4096,
+     "read_set_below": 256,
+     "read_set_mask": 268435456,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.clint": {
+     "int_pin": "port:system.platform.rtc.int_pin",
+     "num_threads": 1,
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 335544320,
+     "type": "Clint"
+    },
+    "system.platform.gpio": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33554432,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.plic": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 268435456,
+     "pio_size": 67108864,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.rtc": {
+     "frequency": "ticks:41667",
+     "type": "RiscvRTC"
+    },
+    "system.platform.terminal": {
+     "outfile": "file",
+     "type": "Terminal"
+    },
+    "system.platform.timer": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33882112,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.uart0": {
+     "device": "@system.platform.terminal",
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 38797312,
+     "type": "AllwinnerD1Uart"
+    },
+    "system.workload": {
+     "bootloader": "image.elf",
+     "type": "RiscvBareMetal"
+    }
+   }
+  },
+  {
+   "argv": [
+    "--cpu-type=O3CPU"
+   ],
+   "builder": "23.5.0",
+   "machine": {
+    "system": {
+     "bridge": "@system.bridge",
+     "cache_line_size": 64,
+     "clk_domain": "@system.clk_domain",
+     "cpu": "@system.cpu",
+     "cpu_clk_domain": "@system.cpu_clk_domain",
+     "iobus": "@system.iobus",
+     "mem_ctrl": "@system.mem_ctrl",
+     "mem_mode": "timing",
+     "mem_ranges": [
+      "range:1073741824:2147483648"
+     ],
+     "membus": "@system.membus",
+     "platform": "@system.platform",
+     "system_port": "port:system.membus.cpu_side_ports",
+     "type": "System",
+     "workload": "@system.workload"
+    },
+    "system.bridge": {
+     "cpu_side_port": "port:system.membus.mem_side_ports",
+     "delay": "ticks:50000",
+     "mem_side_port": "port:system.iobus.cpu_side_ports",
+     "ranges": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ],
+     "type": "Bridge"
+    },
+    "system.clk_domain": {
+     "clock": "ticks:10000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.clk_domain.voltage_domain"
+    },
+    "system.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.cpu": {
+     "calls": [
+      [
+       "connectUncachedPorts",
+       "port:system.membus.cpu_side_ports",
+       "port:system.membus.mem_side_ports"
+      ]
+     ],
+     "clk_domain": "@system.cpu_clk_domain",
+     "cpu_id": 0,
+     "dcache": "@system.cpu.dcache",
+     "dcache_port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "decoder": [
+      "@system.cpu.decoder"
+     ],
+     "icache": "@system.cpu.icache",
+     "icache_port": "port:system.cpu.icache.cpu_side",
+     "interrupts": [
+      "@system.cpu.interrupts"
+     ],
+     "isa": [
+      "@system.cpu.isa"
+     ],
+     "l1d_xbar": "@system.cpu.l1d_xbar",
+     "mmu": "@system.cpu.mmu",
+     "type": "RiscvO3CPU"
+    },
+    "system.cpu.dcache": {
+     "assoc": 4,
+     "data_latency": 1,
+     "mem_side": "port:system.membus.cpu_side_ports",
+     "mshrs": 4,
+     "prefetcher": "@system.cpu.dcache.prefetcher",
+     "replacement_policy": "@system.cpu.dcache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache"
+    },
+    "system.cpu.dcache.prefetcher": {
+     "degree": 2,
+     "on_miss": true,
+     "type": "StridePrefetcher"
+    },
+    "system.cpu.dcache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.decoder": {
+     "isa": "@system.cpu.isa",
+     "type": "RiscvDecoder"
+    },
+    "system.cpu.icache": {
+     "assoc": 2,
+     "data_latency": 1,
+     "is_read_only": true,
+     "mem_side": "port:system.membus.cpu_side_ports",
+     "mshrs": 4,
+     "prefetcher": "@system.cpu.icache.prefetcher",
+     "replacement_policy": "@system.cpu.icache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache",
+     "writeback_clean": false
+    },
+    "system.cpu.icache.prefetcher": {
+     "degree": 1,
+     "on_miss": true,
+     "type": "TaggedPrefetcher"
+    },
+    "system.cpu.icache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.interrupts": {
+     "type": "RiscvInterrupts"
+    },
+    "system.cpu.isa": {
+     "type": "RiscvISA"
+    },
+    "system.cpu.l1d_xbar": {
+     "forward_latency": 0,
+     "frontend_latency": 0,
+     "mem_side_ports": "port:system.cpu.dcache.cpu_side",
+     "response_latency": 0,
+     "snoop_response_latency": 0,
+     "type": "L2XBar"
+    },
+    "system.cpu.mmu": {
+     "dtb": "@system.cpu.mmu.dtb",
+     "itb": "@system.cpu.mmu.itb",
+     "pma_checker": "@system.cpu.mmu.pma_checker",
+     "type": "RiscvMMU"
+    },
+    "system.cpu.mmu.dtb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.dtb.walker"
+    },
+    "system.cpu.mmu.dtb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.itb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.itb.walker"
+    },
+    "system.cpu.mmu.itb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.pma_checker": {
+     "type": "PMAChecker",
+     "uncacheable": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ]
+    },
+    "system.cpu_clk_domain": {
+     "clock": "ticks:1000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.cpu_clk_domain.voltage_domain"
+    },
+    "system.cpu_clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.iobus": {
+     "type": "IOXBar"
+    },
+    "system.mem_ctrl": {
+     "dram": "@system.mem_ctrl.dram",
+     "port": "port:system.membus.mem_side_ports",
+     "type": "MemCtrl"
+    },
+    "system.mem_ctrl.dram": {
+     "range": "range:1073741824:2147483648",
+     "type": "DDR3_1600_8x8"
+    },
+    "system.membus": {
+     "badaddr_responder": "@system.membus.badaddr_responder",
+     "default": "port:system.membus.badaddr_responder.pio",
+     "type": "SystemXBar"
+    },
+    "system.membus.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.platform": {
+     "ccu": "@system.platform.ccu",
+     "clint": "@system.platform.clint",
+     "gpio": "@system.platform.gpio",
+     "plic": "@system.platform.plic",
+     "rtc": "@system.platform.rtc",
+     "terminal": "@system.platform.terminal",
+     "timer": "@system.platform.timer",
+     "type": "AllwinnerD1Platform",
+     "uart0": "@system.platform.uart0"
+    },
+    "system.platform.ccu": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33558528,
+     "pio_size": 4096,
+     "read_set_below": 256,
+     "read_set_mask": 268435456,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.clint": {
+     "int_pin": "port:system.platform.rtc.int_pin",
+     "num_threads": 1,
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 335544320,
+     "type": "Clint"
+    },
+    "system.platform.gpio": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33554432,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.plic": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 268435456,
+     "pio_size": 67108864,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.rtc": {
+     "frequency": "ticks:41667",
+     "type": "RiscvRTC"
+    },
+    "system.platform.terminal": {
+     "outfile": "file",
+     "type": "Terminal"
+    },
+    "system.platform.timer": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33882112,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.uart0": {
+     "device": "@system.platform.terminal",
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 38797312,
+     "type": "AllwinnerD1Uart"
+    },
+    "system.workload": {
+     "bootloader": "image.elf",
+     "type": "RiscvBareMetal"
+    }
+   }
+  },
+  {
+   "argv": [
+    "--no-caches"
+   ],
+   "builder": "23.5.0",
+   "machine": {
+    "system": {
+     "bridge": "@system.bridge",
+     "cache_line_size": 64,
+     "clk_domain": "@system.clk_domain",
+     "cpu": "@system.cpu",
+     "cpu_clk_domain": "@system.cpu_clk_domain",
+     "iobus": "@system.iobus",
+     "mem_ctrl": "@system.mem_ctrl",
+     "mem_mode": "timing",
+     "mem_ranges": [
+      "range:1073741824:2147483648"
+     ],
+     "membus": "@system.membus",
+     "platform": "@system.platform",
+     "system_port": "port:system.membus.cpu_side_ports",
+     "type": "System",
+     "workload": "@system.workload"
+    },
+    "system.bridge": {
+     "cpu_side_port": "port:system.membus.mem_side_ports",
+     "delay": "ticks:50000",
+     "mem_side_port": "port:system.iobus.cpu_side_ports",
+     "ranges": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ],
+     "type": "Bridge"
+    },
+    "system.clk_domain": {
+     "clock": "ticks:10000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.clk_domain.voltage_domain"
+    },
+    "system.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.cpu": {
+     "calls": [
+      [
+       "connectUncachedPorts",
+       "port:system.membus.cpu_side_ports",
+       "port:system.membus.mem_side_ports"
+      ]
+     ],
+     "clk_domain": "@system.cpu_clk_domain",
+     "cpu_id": 0,
+     "dcache_port": "port:system.membus.cpu_side_ports",
+     "decoder": [
+      "@system.cpu.decoder"
+     ],
+     "executeFuncUnits": "@system.cpu.executeFuncUnits",
+     "icache_port": "port:system.membus.cpu_side_ports",
+     "interrupts": [
+      "@system.cpu.interrupts"
+     ],
+     "isa": [
+      "@system.cpu.isa"
+     ],
+     "mmu": "@system.cpu.mmu",
+     "type": "RiscvMinorCPU"
+    },
+    "system.cpu.decoder": {
+     "isa": "@system.cpu.isa",
+     "type": "RiscvDecoder"
+    },
+    "system.cpu.executeFuncUnits": {
+     "funcUnits": [
+      "@system.cpu.executeFuncUnits.funcUnits0",
+      "@system.cpu.executeFuncUnits.funcUnits1",
+      "@system.cpu.executeFuncUnits.funcUnits2",
+      "@system.cpu.executeFuncUnits.funcUnits3",
+      "@system.cpu.executeFuncUnits.funcUnits4",
+      "@system.cpu.executeFuncUnits.funcUnits5",
+      "@system.cpu.executeFuncUnits.funcUnits6",
+      "@system.cpu.executeFuncUnits.funcUnits7",
+      "@system.cpu.executeFuncUnits.funcUnits8"
+     ],
+     "type": "MinorFUPool"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits0.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits1.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits2.timings"
+     ],
+     "type": "MinorDefaultIntMulFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits3": {
+     "type": "MinorDefaultIntDivFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits4.timings"
+     ],
+     "type": "MinorDefaultFloatSimdFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits5.timings"
+     ],
+     "type": "MinorDefaultPredFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits6.timings"
+     ],
+     "type": "MinorDefaultMemFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits7": {
+     "type": "MinorDefaultMiscFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits8": {
+     "type": "MinorDefaultVecFU"
+    },
+    "system.cpu.interrupts": {
+     "type": "RiscvInterrupts"
+    },
+    "system.cpu.isa": {
+     "type": "RiscvISA"
+    },
+    "system.cpu.mmu": {
+     "dtb": "@system.cpu.mmu.dtb",
+     "itb": "@system.cpu.mmu.itb",
+     "pma_checker": "@system.cpu.mmu.pma_checker",
+     "type": "RiscvMMU"
+    },
+    "system.cpu.mmu.dtb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.dtb.walker"
+    },
+    "system.cpu.mmu.dtb.walker": {
+     "port": "port:system.membus.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.itb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.itb.walker"
+    },
+    "system.cpu.mmu.itb.walker": {
+     "port": "port:system.membus.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.pma_checker": {
+     "type": "PMAChecker",
+     "uncacheable": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ]
+    },
+    "system.cpu_clk_domain": {
+     "clock": "ticks:1000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.cpu_clk_domain.voltage_domain"
+    },
+    "system.cpu_clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.iobus": {
+     "type": "IOXBar"
+    },
+    "system.mem_ctrl": {
+     "dram": "@system.mem_ctrl.dram",
+     "port": "port:system.membus.mem_side_ports",
+     "type": "MemCtrl"
+    },
+    "system.mem_ctrl.dram": {
+     "range": "range:1073741824:2147483648",
+     "type": "DDR3_1600_8x8"
+    },
+    "system.membus": {
+     "badaddr_responder": "@system.membus.badaddr_responder",
+     "default": "port:system.membus.badaddr_responder.pio",
+     "type": "SystemXBar"
+    },
+    "system.membus.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.platform": {
+     "ccu": "@system.platform.ccu",
+     "clint": "@system.platform.clint",
+     "gpio": "@system.platform.gpio",
+     "plic": "@system.platform.plic",
+     "rtc": "@system.platform.rtc",
+     "terminal": "@system.platform.terminal",
+     "timer": "@system.platform.timer",
+     "type": "AllwinnerD1Platform",
+     "uart0": "@system.platform.uart0"
+    },
+    "system.platform.ccu": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33558528,
+     "pio_size": 4096,
+     "read_set_below": 256,
+     "read_set_mask": 268435456,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.clint": {
+     "int_pin": "port:system.platform.rtc.int_pin",
+     "num_threads": 1,
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 335544320,
+     "type": "Clint"
+    },
+    "system.platform.gpio": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33554432,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.plic": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 268435456,
+     "pio_size": 67108864,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.rtc": {
+     "frequency": "ticks:41667",
+     "type": "RiscvRTC"
+    },
+    "system.platform.terminal": {
+     "outfile": "file",
+     "type": "Terminal"
+    },
+    "system.platform.timer": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33882112,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.uart0": {
+     "device": "@system.platform.terminal",
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 38797312,
+     "type": "AllwinnerD1Uart"
+    },
+    "system.workload": {
+     "bootloader": "image.elf",
+     "type": "RiscvBareMetal"
+    }
+   }
+  },
+  {
+   "argv": [
+    "--cpu-clock=1008MHz",
+    "--mem-size=256MB",
+    "--l1d-size=64kB",
+    "--l1d-assoc=8",
+    "--no-prefetch",
+    "--tlb-entries=64"
+   ],
+   "builder": "23.5.0",
+   "machine": {
+    "system": {
+     "bridge": "@system.bridge",
+     "cache_line_size": 64,
+     "clk_domain": "@system.clk_domain",
+     "cpu": "@system.cpu",
+     "cpu_clk_domain": "@system.cpu_clk_domain",
+     "iobus": "@system.iobus",
+     "mem_ctrl": "@system.mem_ctrl",
+     "mem_mode": "timing",
+     "mem_ranges": [
+      "range:1073741824:1342177280"
+     ],
+     "membus": "@system.membus",
+     "platform": "@system.platform",
+     "system_port": "port:system.membus.cpu_side_ports",
+     "type": "System",
+     "workload": "@system.workload"
+    },
+    "system.bridge": {
+     "cpu_side_port": "port:system.membus.mem_side_ports",
+     "delay": "ticks:50000",
+     "mem_side_port": "port:system.iobus.cpu_side_ports",
+     "ranges": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ],
+     "type": "Bridge"
+    },
+    "system.clk_domain": {
+     "clock": "ticks:10000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.clk_domain.voltage_domain"
+    },
+    "system.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.cpu": {
+     "calls": [
+      [
+       "connectUncachedPorts",
+       "port:system.membus.cpu_side_ports",
+       "port:system.membus.mem_side_ports"
+      ]
+     ],
+     "clk_domain": "@system.cpu_clk_domain",
+     "cpu_id": 0,
+     "dcache": "@system.cpu.dcache",
+     "dcache_port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "decoder": [
+      "@system.cpu.decoder"
+     ],
+     "executeFuncUnits": "@system.cpu.executeFuncUnits",
+     "icache": "@system.cpu.icache",
+     "icache_port": "port:system.cpu.icache.cpu_side",
+     "interrupts": [
+      "@system.cpu.interrupts"
+     ],
+     "isa": [
+      "@system.cpu.isa"
+     ],
+     "l1d_xbar": "@system.cpu.l1d_xbar",
+     "mmu": "@system.cpu.mmu",
+     "type": "RiscvMinorCPU"
+    },
+    "system.cpu.dcache": {
+     "assoc": 8,
+     "data_latency": 1,
+     "mem_side": "port:system.membus.cpu_side_ports",
+     "mshrs": 4,
+     "replacement_policy": "@system.cpu.dcache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:65536",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache"
+    },
+    "system.cpu.dcache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.decoder": {
+     "isa": "@system.cpu.isa",
+     "type": "RiscvDecoder"
+    },
+    "system.cpu.executeFuncUnits": {
+     "funcUnits": [
+      "@system.cpu.executeFuncUnits.funcUnits0",
+      "@system.cpu.executeFuncUnits.funcUnits1",
+      "@system.cpu.executeFuncUnits.funcUnits2",
+      "@system.cpu.executeFuncUnits.funcUnits3",
+      "@system.cpu.executeFuncUnits.funcUnits4",
+      "@system.cpu.executeFuncUnits.funcUnits5",
+      "@system.cpu.executeFuncUnits.funcUnits6",
+      "@system.cpu.executeFuncUnits.funcUnits7",
+      "@system.cpu.executeFuncUnits.funcUnits8"
+     ],
+     "type": "MinorFUPool"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits0.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits1.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits2.timings"
+     ],
+     "type": "MinorDefaultIntMulFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits3": {
+     "type": "MinorDefaultIntDivFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits4.timings"
+     ],
+     "type": "MinorDefaultFloatSimdFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits5.timings"
+     ],
+     "type": "MinorDefaultPredFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits6.timings"
+     ],
+     "type": "MinorDefaultMemFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits7": {
+     "type": "MinorDefaultMiscFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits8": {
+     "type": "MinorDefaultVecFU"
+    },
+    "system.cpu.icache": {
+     "assoc": 2,
+     "data_latency": 1,
+     "is_read_only": true,
+     "mem_side": "port:system.membus.cpu_side_ports",
+     "mshrs": 4,
+     "replacement_policy": "@system.cpu.icache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache",
+     "writeback_clean": false
+    },
+    "system.cpu.icache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.interrupts": {
+     "type": "RiscvInterrupts"
+    },
+    "system.cpu.isa": {
+     "type": "RiscvISA"
+    },
+    "system.cpu.l1d_xbar": {
+     "forward_latency": 0,
+     "frontend_latency": 0,
+     "mem_side_ports": "port:system.cpu.dcache.cpu_side",
+     "response_latency": 0,
+     "snoop_response_latency": 0,
+     "type": "L2XBar"
+    },
+    "system.cpu.mmu": {
+     "dtb": "@system.cpu.mmu.dtb",
+     "itb": "@system.cpu.mmu.itb",
+     "pma_checker": "@system.cpu.mmu.pma_checker",
+     "type": "RiscvMMU"
+    },
+    "system.cpu.mmu.dtb": {
+     "size": 64,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.dtb.walker"
+    },
+    "system.cpu.mmu.dtb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.itb": {
+     "size": 64,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.itb.walker"
+    },
+    "system.cpu.mmu.itb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.pma_checker": {
+     "type": "PMAChecker",
+     "uncacheable": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ]
+    },
+    "system.cpu_clk_domain": {
+     "clock": "ticks:992",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.cpu_clk_domain.voltage_domain"
+    },
+    "system.cpu_clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.iobus": {
+     "type": "IOXBar"
+    },
+    "system.mem_ctrl": {
+     "dram": "@system.mem_ctrl.dram",
+     "port": "port:system.membus.mem_side_ports",
+     "type": "MemCtrl"
+    },
+    "system.mem_ctrl.dram": {
+     "range": "range:1073741824:1342177280",
+     "type": "DDR3_1600_8x8"
+    },
+    "system.membus": {
+     "badaddr_responder": "@system.membus.badaddr_responder",
+     "default": "port:system.membus.badaddr_responder.pio",
+     "type": "SystemXBar"
+    },
+    "system.membus.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.platform": {
+     "ccu": "@system.platform.ccu",
+     "clint": "@system.platform.clint",
+     "gpio": "@system.platform.gpio",
+     "plic": "@system.platform.plic",
+     "rtc": "@system.platform.rtc",
+     "terminal": "@system.platform.terminal",
+     "timer": "@system.platform.timer",
+     "type": "AllwinnerD1Platform",
+     "uart0": "@system.platform.uart0"
+    },
+    "system.platform.ccu": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33558528,
+     "pio_size": 4096,
+     "read_set_below": 256,
+     "read_set_mask": 268435456,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.clint": {
+     "int_pin": "port:system.platform.rtc.int_pin",
+     "num_threads": 1,
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 335544320,
+     "type": "Clint"
+    },
+    "system.platform.gpio": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33554432,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.plic": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 268435456,
+     "pio_size": 67108864,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.rtc": {
+     "frequency": "ticks:41667",
+     "type": "RiscvRTC"
+    },
+    "system.platform.terminal": {
+     "outfile": "file",
+     "type": "Terminal"
+    },
+    "system.platform.timer": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33882112,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.uart0": {
+     "device": "@system.platform.terminal",
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 38797312,
+     "type": "AllwinnerD1Uart"
+    },
+    "system.workload": {
+     "bootloader": "image.elf",
+     "type": "RiscvBareMetal"
+    }
+   }
+  },
+  {
+   "argv": [
+    "--cpu-type=MinorCPU",
+    "--cpu-clock=1008MHz"
+   ],
+   "builder": "fs23",
+   "machine": {
+    "system": {
+     "axi_clk_domain": "@system.axi_clk_domain",
+     "bridge": "@system.bridge",
+     "cache_line_size": 64,
+     "clk_domain": "@system.clk_domain",
+     "cpu": "@system.cpu",
+     "cpu_axi": "@system.cpu_axi",
+     "cpu_clk_domain": "@system.cpu_clk_domain",
+     "iobus": "@system.iobus",
+     "mem_ctrl": "@system.mem_ctrl",
+     "mem_mode": "timing",
+     "mem_ranges": [
+      "range:1073741824:2147483648"
+     ],
+     "membus": "@system.membus",
+     "platform": "@system.platform",
+     "system_port": "port:system.membus.cpu_side_ports",
+     "type": "System",
+     "workload": "@system.workload"
+    },
+    "system.axi_clk_domain": {
+     "clk_divider": 2,
+     "clk_domain": "@system.cpu_clk_domain",
+     "type": "DerivedClockDomain"
+    },
+    "system.bridge": {
+     "cpu_side_port": "port:system.membus.mem_side_ports",
+     "delay": "ticks:50000",
+     "mem_side_port": "port:system.iobus.cpu_side_ports",
+     "ranges": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ],
+     "type": "Bridge"
+    },
+    "system.clk_domain": {
+     "clock": "ticks:10000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.clk_domain.voltage_domain"
+    },
+    "system.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.cpu": {
+     "branchPred": "@system.cpu.branchPred",
+     "calls": [
+      [
+       "connectUncachedPorts",
+       "port:system.membus.cpu_side_ports",
+       "port:system.membus.mem_side_ports"
+      ]
+     ],
+     "clk_domain": "@system.cpu_clk_domain",
+     "cpu_id": 0,
+     "dcache": "@system.cpu.dcache",
+     "dcache_port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "decodeInputBufferSize": 1,
+     "decodeInputWidth": 1,
+     "decoder": [
+      "@system.cpu.decoder"
+     ],
+     "executeBranchDelay": 0,
+     "executeCommitLimit": 1,
+     "executeForwardToAG": true,
+     "executeFuncUnits": "@system.cpu.executeFuncUnits",
+     "executeInputBufferSize": 1,
+     "executeInputWidth": 1,
+     "executeIssueLimit": 1,
+     "executeLSQMaxStoreBufferStoresPerCycle": 1,
+     "executeLSQRequestsQueueSize": 4,
+     "executeLSQStoreBufferSize": 4,
+     "executeLSQTransfersQueueSize": 8,
+     "executeMaxAccessesInMemory": 8,
+     "executeStrictCommit": true,
+     "fetch1C906BTB": true,
+     "fetch1FetchLimit": 2,
+     "fetch1LineSnapWidth": 4,
+     "fetch1LineWidth": 4,
+     "fetch1ToFetch2BackwardDelay": 0,
+     "fetch2InputBufferSize": 3,
+     "fetch2ToDecodeForwardDelay": 0,
+     "icache": "@system.cpu.icache",
+     "icache_port": "port:system.cpu.icache.cpu_side",
+     "interrupts": [
+      "@system.cpu.interrupts"
+     ],
+     "isa": [
+      "@system.cpu.isa"
+     ],
+     "l1d_xbar": "@system.cpu.l1d_xbar",
+     "mmu": "@system.cpu.mmu",
+     "type": "RiscvMinorCPU"
+    },
+    "system.cpu.branchPred": {
+     "RASSize": 4,
+     "instShiftAmt": 1,
+     "type": "BiModeBP"
+    },
+    "system.cpu.dcache": {
+     "assoc": 4,
+     "c906_lfb": true,
+     "data_latency": 0,
+     "mem_side": "port:system.cpu_axi.cpu_side_ports",
+     "mshrs": 8,
+     "prefetcher": "@system.cpu.dcache.prefetcher",
+     "replacement_policy": "@system.cpu.dcache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 0,
+     "tgts_per_mshr": 8,
+     "type": "Cache"
+    },
+    "system.cpu.dcache.prefetcher": {
+     "degree": 2,
+     "on_miss": true,
+     "type": "StridePrefetcher"
+    },
+    "system.cpu.dcache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.decoder": {
+     "c906_split_pairs": true,
+     "isa": "@system.cpu.isa",
+     "type": "RiscvDecoder"
+    },
+    "system.cpu.executeFuncUnits": {
+     "funcUnits": [
+      "@system.cpu.executeFuncUnits.funcUnits0",
+      "@system.cpu.executeFuncUnits.funcUnits1",
+      "@system.cpu.executeFuncUnits.funcUnits2",
+      "@system.cpu.executeFuncUnits.funcUnits3",
+      "@system.cpu.executeFuncUnits.funcUnits4",
+      "@system.cpu.executeFuncUnits.funcUnits5",
+      "@system.cpu.executeFuncUnits.funcUnits6",
+      "@system.cpu.executeFuncUnits.funcUnits7",
+      "@system.cpu.executeFuncUnits.funcUnits8"
+     ],
+     "type": "MinorFUPool"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits0.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0.timings": {
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits1.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1.timings": {
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits2.timings"
+     ],
+     "type": "MinorDefaultIntMulFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2.timings": {
+     "extraCommitLatExpr": "@system.cpu.executeFuncUnits.funcUnits2.timings.extraCommitLatExpr",
+     "postCommitLat": 2,
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2.timings.extraCommitLatExpr": {
+     "type": "C906MulDelay"
+    },
+    "system.cpu.executeFuncUnits.funcUnits3": {
+     "type": "MinorDefaultIntDivFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits4.timings"
+     ],
+     "type": "MinorDefaultFloatSimdFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits5.timings"
+     ],
+     "type": "MinorDefaultPredFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits6.timings"
+     ],
+     "type": "MinorDefaultMemFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6.timings": {
+     "extraAssumedLat": 1,
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits7": {
+     "type": "MinorDefaultMiscFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits8": {
+     "type": "MinorDefaultVecFU"
+    },
+    "system.cpu.icache": {
+     "assoc": 2,
+     "data_latency": 1,
+     "is_read_only": true,
+     "mem_side": "port:system.cpu_axi.cpu_side_ports",
+     "mshrs": 2,
+     "prefetcher": "@system.cpu.icache.prefetcher",
+     "replacement_policy": "@system.cpu.icache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache",
+     "write_buffers": 4,
+     "writeback_clean": false
+    },
+    "system.cpu.icache.prefetcher": {
+     "degree": 1,
+     "on_miss": true,
+     "type": "TaggedPrefetcher"
+    },
+    "system.cpu.icache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.interrupts": {
+     "type": "RiscvInterrupts"
+    },
+    "system.cpu.isa": {
+     "type": "RiscvISA"
+    },
+    "system.cpu.l1d_xbar": {
+     "forward_latency": 0,
+     "frontend_latency": 0,
+     "header_latency": 0,
+     "mem_side_ports": "port:system.cpu.dcache.cpu_side",
+     "response_from_arrival": true,
+     "response_latency": 0,
+     "snoop_response_latency": 0,
+     "type": "L2XBar"
+    },
+    "system.cpu.mmu": {
+     "dtb": "@system.cpu.mmu.dtb",
+     "itb": "@system.cpu.mmu.itb",
+     "pma_checker": "@system.cpu.mmu.pma_checker",
+     "type": "RiscvMMU"
+    },
+    "system.cpu.mmu.dtb": {
+     "c906_bare_dtlb": true,
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.dtb.walker"
+    },
+    "system.cpu.mmu.dtb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.itb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.itb.walker"
+    },
+    "system.cpu.mmu.itb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.pma_checker": {
+     "type": "PMAChecker",
+     "uncacheable": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ]
+    },
+    "system.cpu_axi": {
+     "badaddr_responder": "@system.cpu_axi.badaddr_responder",
+     "clk_domain": "@system.axi_clk_domain",
+     "default": "port:system.cpu_axi.badaddr_responder.pio",
+     "mem_side_ports": "port:system.membus.cpu_side_ports",
+     "type": "L2XBar",
+     "width": 16
+    },
+    "system.cpu_axi.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.cpu_clk_domain": {
+     "clock": "ticks:992",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.cpu_clk_domain.voltage_domain"
+    },
+    "system.cpu_clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.iobus": {
+     "type": "IOXBar"
+    },
+    "system.mem_ctrl": {
+     "clk_domain": "@system.membus.clk_domain",
+     "dram": "@system.mem_ctrl.dram",
+     "port": "port:system.membus.mem_side_ports",
+     "type": "MemCtrl"
+    },
+    "system.mem_ctrl.dram": {
+     "device_bus_width": 16,
+     "device_rowbuffer_size": "bytes:2048",
+     "devices_per_rank": 1,
+     "range": "range:1073741824:2147483648",
+     "ranks_per_channel": 2,
+     "tBURST": "ticks:5052",
+     "tCK": "ticks:1263",
+     "tCL": "ticks:13893",
+     "tCS": "ticks:2526",
+     "tRCD": "ticks:13893",
+     "tRP": "ticks:13893",
+     "tRTW": "ticks:2526",
+     "type": "DDR3_1600_8x8"
+    },
+    "system.membus": {
+     "badaddr_responder": "@system.membus.badaddr_responder",
+     "clk_domain": "@system.membus.clk_domain",
+     "default": "port:system.membus.badaddr_responder.pio",
+     "type": "SystemXBar"
+    },
+    "system.membus.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.membus.clk_domain": {
+     "clock": "ticks:2525",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.membus.clk_domain.voltage_domain"
+    },
+    "system.membus.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.platform": {
+     "ccu": "@system.platform.ccu",
+     "clint": "@system.platform.clint",
+     "gpio": "@system.platform.gpio",
+     "plic": "@system.platform.plic",
+     "rtc": "@system.platform.rtc",
+     "terminal": "@system.platform.terminal",
+     "timer": "@system.platform.timer",
+     "type": "AllwinnerD1Platform",
+     "uart0": "@system.platform.uart0"
+    },
+    "system.platform.ccu": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33558528,
+     "pio_size": 4096,
+     "read_set_below": 256,
+     "read_set_mask": 268435456,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.clint": {
+     "int_pin": "port:system.platform.rtc.int_pin",
+     "num_threads": 1,
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 335544320,
+     "type": "Clint"
+    },
+    "system.platform.gpio": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33554432,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.plic": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 268435456,
+     "pio_size": 67108864,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.rtc": {
+     "frequency": "ticks:41667",
+     "type": "RiscvRTC"
+    },
+    "system.platform.terminal": {
+     "outfile": "file",
+     "type": "Terminal"
+    },
+    "system.platform.timer": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33882112,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.uart0": {
+     "device": "@system.platform.terminal",
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 38797312,
+     "type": "AllwinnerD1Uart"
+    },
+    "system.workload": {
+     "bootloader": "image.elf",
+     "type": "RiscvBareMetal"
+    }
+   }
+  },
+  {
+   "argv": [
+    "--cpu-type=MinorCPU",
+    "--cpu-clock=1008MHz",
+    "--mem-size=256MB",
+    "--no-prefetch"
+   ],
+   "builder": "fs23",
+   "machine": {
+    "system": {
+     "axi_clk_domain": "@system.axi_clk_domain",
+     "bridge": "@system.bridge",
+     "cache_line_size": 64,
+     "clk_domain": "@system.clk_domain",
+     "cpu": "@system.cpu",
+     "cpu_axi": "@system.cpu_axi",
+     "cpu_clk_domain": "@system.cpu_clk_domain",
+     "iobus": "@system.iobus",
+     "mem_ctrl": "@system.mem_ctrl",
+     "mem_mode": "timing",
+     "mem_ranges": [
+      "range:1073741824:1342177280"
+     ],
+     "membus": "@system.membus",
+     "platform": "@system.platform",
+     "system_port": "port:system.membus.cpu_side_ports",
+     "type": "System",
+     "workload": "@system.workload"
+    },
+    "system.axi_clk_domain": {
+     "clk_divider": 2,
+     "clk_domain": "@system.cpu_clk_domain",
+     "type": "DerivedClockDomain"
+    },
+    "system.bridge": {
+     "cpu_side_port": "port:system.membus.mem_side_ports",
+     "delay": "ticks:50000",
+     "mem_side_port": "port:system.iobus.cpu_side_ports",
+     "ranges": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ],
+     "type": "Bridge"
+    },
+    "system.clk_domain": {
+     "clock": "ticks:10000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.clk_domain.voltage_domain"
+    },
+    "system.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.cpu": {
+     "branchPred": "@system.cpu.branchPred",
+     "calls": [
+      [
+       "connectUncachedPorts",
+       "port:system.membus.cpu_side_ports",
+       "port:system.membus.mem_side_ports"
+      ]
+     ],
+     "clk_domain": "@system.cpu_clk_domain",
+     "cpu_id": 0,
+     "dcache": "@system.cpu.dcache",
+     "dcache_port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "decodeInputBufferSize": 1,
+     "decodeInputWidth": 1,
+     "decoder": [
+      "@system.cpu.decoder"
+     ],
+     "executeBranchDelay": 0,
+     "executeCommitLimit": 1,
+     "executeForwardToAG": true,
+     "executeFuncUnits": "@system.cpu.executeFuncUnits",
+     "executeInputBufferSize": 1,
+     "executeInputWidth": 1,
+     "executeIssueLimit": 1,
+     "executeLSQMaxStoreBufferStoresPerCycle": 1,
+     "executeLSQRequestsQueueSize": 4,
+     "executeLSQStoreBufferSize": 4,
+     "executeLSQTransfersQueueSize": 8,
+     "executeMaxAccessesInMemory": 8,
+     "executeStrictCommit": true,
+     "fetch1C906BTB": true,
+     "fetch1FetchLimit": 2,
+     "fetch1LineSnapWidth": 4,
+     "fetch1LineWidth": 4,
+     "fetch1ToFetch2BackwardDelay": 0,
+     "fetch2InputBufferSize": 3,
+     "fetch2ToDecodeForwardDelay": 0,
+     "icache": "@system.cpu.icache",
+     "icache_port": "port:system.cpu.icache.cpu_side",
+     "interrupts": [
+      "@system.cpu.interrupts"
+     ],
+     "isa": [
+      "@system.cpu.isa"
+     ],
+     "l1d_xbar": "@system.cpu.l1d_xbar",
+     "mmu": "@system.cpu.mmu",
+     "type": "RiscvMinorCPU"
+    },
+    "system.cpu.branchPred": {
+     "RASSize": 4,
+     "instShiftAmt": 1,
+     "type": "BiModeBP"
+    },
+    "system.cpu.dcache": {
+     "assoc": 4,
+     "c906_lfb": true,
+     "data_latency": 0,
+     "mem_side": "port:system.cpu_axi.cpu_side_ports",
+     "mshrs": 8,
+     "replacement_policy": "@system.cpu.dcache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 0,
+     "tgts_per_mshr": 8,
+     "type": "Cache"
+    },
+    "system.cpu.dcache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.decoder": {
+     "c906_split_pairs": true,
+     "isa": "@system.cpu.isa",
+     "type": "RiscvDecoder"
+    },
+    "system.cpu.executeFuncUnits": {
+     "funcUnits": [
+      "@system.cpu.executeFuncUnits.funcUnits0",
+      "@system.cpu.executeFuncUnits.funcUnits1",
+      "@system.cpu.executeFuncUnits.funcUnits2",
+      "@system.cpu.executeFuncUnits.funcUnits3",
+      "@system.cpu.executeFuncUnits.funcUnits4",
+      "@system.cpu.executeFuncUnits.funcUnits5",
+      "@system.cpu.executeFuncUnits.funcUnits6",
+      "@system.cpu.executeFuncUnits.funcUnits7",
+      "@system.cpu.executeFuncUnits.funcUnits8"
+     ],
+     "type": "MinorFUPool"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits0.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0.timings": {
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits1.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1.timings": {
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits2.timings"
+     ],
+     "type": "MinorDefaultIntMulFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2.timings": {
+     "extraCommitLatExpr": "@system.cpu.executeFuncUnits.funcUnits2.timings.extraCommitLatExpr",
+     "postCommitLat": 2,
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2.timings.extraCommitLatExpr": {
+     "type": "C906MulDelay"
+    },
+    "system.cpu.executeFuncUnits.funcUnits3": {
+     "type": "MinorDefaultIntDivFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits4.timings"
+     ],
+     "type": "MinorDefaultFloatSimdFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits5.timings"
+     ],
+     "type": "MinorDefaultPredFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits6.timings"
+     ],
+     "type": "MinorDefaultMemFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6.timings": {
+     "extraAssumedLat": 1,
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits7": {
+     "type": "MinorDefaultMiscFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits8": {
+     "type": "MinorDefaultVecFU"
+    },
+    "system.cpu.icache": {
+     "assoc": 2,
+     "data_latency": 1,
+     "is_read_only": true,
+     "mem_side": "port:system.cpu_axi.cpu_side_ports",
+     "mshrs": 2,
+     "replacement_policy": "@system.cpu.icache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache",
+     "write_buffers": 4,
+     "writeback_clean": false
+    },
+    "system.cpu.icache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.interrupts": {
+     "type": "RiscvInterrupts"
+    },
+    "system.cpu.isa": {
+     "type": "RiscvISA"
+    },
+    "system.cpu.l1d_xbar": {
+     "forward_latency": 0,
+     "frontend_latency": 0,
+     "header_latency": 0,
+     "mem_side_ports": "port:system.cpu.dcache.cpu_side",
+     "response_from_arrival": true,
+     "response_latency": 0,
+     "snoop_response_latency": 0,
+     "type": "L2XBar"
+    },
+    "system.cpu.mmu": {
+     "dtb": "@system.cpu.mmu.dtb",
+     "itb": "@system.cpu.mmu.itb",
+     "pma_checker": "@system.cpu.mmu.pma_checker",
+     "type": "RiscvMMU"
+    },
+    "system.cpu.mmu.dtb": {
+     "c906_bare_dtlb": true,
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.dtb.walker"
+    },
+    "system.cpu.mmu.dtb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.itb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.itb.walker"
+    },
+    "system.cpu.mmu.itb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.pma_checker": {
+     "type": "PMAChecker",
+     "uncacheable": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ]
+    },
+    "system.cpu_axi": {
+     "badaddr_responder": "@system.cpu_axi.badaddr_responder",
+     "clk_domain": "@system.axi_clk_domain",
+     "default": "port:system.cpu_axi.badaddr_responder.pio",
+     "mem_side_ports": "port:system.membus.cpu_side_ports",
+     "type": "L2XBar",
+     "width": 16
+    },
+    "system.cpu_axi.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.cpu_clk_domain": {
+     "clock": "ticks:992",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.cpu_clk_domain.voltage_domain"
+    },
+    "system.cpu_clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.iobus": {
+     "type": "IOXBar"
+    },
+    "system.mem_ctrl": {
+     "clk_domain": "@system.membus.clk_domain",
+     "dram": "@system.mem_ctrl.dram",
+     "port": "port:system.membus.mem_side_ports",
+     "type": "MemCtrl"
+    },
+    "system.mem_ctrl.dram": {
+     "device_bus_width": 16,
+     "device_rowbuffer_size": "bytes:2048",
+     "devices_per_rank": 1,
+     "range": "range:1073741824:1342177280",
+     "ranks_per_channel": 2,
+     "tBURST": "ticks:5052",
+     "tCK": "ticks:1263",
+     "tCL": "ticks:13893",
+     "tCS": "ticks:2526",
+     "tRCD": "ticks:13893",
+     "tRP": "ticks:13893",
+     "tRTW": "ticks:2526",
+     "type": "DDR3_1600_8x8"
+    },
+    "system.membus": {
+     "badaddr_responder": "@system.membus.badaddr_responder",
+     "clk_domain": "@system.membus.clk_domain",
+     "default": "port:system.membus.badaddr_responder.pio",
+     "type": "SystemXBar"
+    },
+    "system.membus.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.membus.clk_domain": {
+     "clock": "ticks:2525",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.membus.clk_domain.voltage_domain"
+    },
+    "system.membus.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.platform": {
+     "ccu": "@system.platform.ccu",
+     "clint": "@system.platform.clint",
+     "gpio": "@system.platform.gpio",
+     "plic": "@system.platform.plic",
+     "rtc": "@system.platform.rtc",
+     "terminal": "@system.platform.terminal",
+     "timer": "@system.platform.timer",
+     "type": "AllwinnerD1Platform",
+     "uart0": "@system.platform.uart0"
+    },
+    "system.platform.ccu": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33558528,
+     "pio_size": 4096,
+     "read_set_below": 256,
+     "read_set_mask": 268435456,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.clint": {
+     "int_pin": "port:system.platform.rtc.int_pin",
+     "num_threads": 1,
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 335544320,
+     "type": "Clint"
+    },
+    "system.platform.gpio": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33554432,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.plic": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 268435456,
+     "pio_size": 67108864,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.rtc": {
+     "frequency": "ticks:41667",
+     "type": "RiscvRTC"
+    },
+    "system.platform.terminal": {
+     "outfile": "file",
+     "type": "Terminal"
+    },
+    "system.platform.timer": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33882112,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.uart0": {
+     "device": "@system.platform.terminal",
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 38797312,
+     "type": "AllwinnerD1Uart"
+    },
+    "system.workload": {
+     "bootloader": "image.elf",
+     "type": "RiscvBareMetal"
+    }
+   }
+  },
+  {
+   "argv": [
+    "--cpu-type=MinorCPU",
+    "--cpu-clock=1008MHz",
+    "--l1d-size=64kB"
+   ],
+   "builder": "fs23",
+   "machine": {
+    "system": {
+     "axi_clk_domain": "@system.axi_clk_domain",
+     "bridge": "@system.bridge",
+     "cache_line_size": 64,
+     "clk_domain": "@system.clk_domain",
+     "cpu": "@system.cpu",
+     "cpu_axi": "@system.cpu_axi",
+     "cpu_clk_domain": "@system.cpu_clk_domain",
+     "iobus": "@system.iobus",
+     "mem_ctrl": "@system.mem_ctrl",
+     "mem_mode": "timing",
+     "mem_ranges": [
+      "range:1073741824:2147483648"
+     ],
+     "membus": "@system.membus",
+     "platform": "@system.platform",
+     "system_port": "port:system.membus.cpu_side_ports",
+     "type": "System",
+     "workload": "@system.workload"
+    },
+    "system.axi_clk_domain": {
+     "clk_divider": 2,
+     "clk_domain": "@system.cpu_clk_domain",
+     "type": "DerivedClockDomain"
+    },
+    "system.bridge": {
+     "cpu_side_port": "port:system.membus.mem_side_ports",
+     "delay": "ticks:50000",
+     "mem_side_port": "port:system.iobus.cpu_side_ports",
+     "ranges": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ],
+     "type": "Bridge"
+    },
+    "system.clk_domain": {
+     "clock": "ticks:10000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.clk_domain.voltage_domain"
+    },
+    "system.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.cpu": {
+     "branchPred": "@system.cpu.branchPred",
+     "calls": [
+      [
+       "connectUncachedPorts",
+       "port:system.membus.cpu_side_ports",
+       "port:system.membus.mem_side_ports"
+      ]
+     ],
+     "clk_domain": "@system.cpu_clk_domain",
+     "cpu_id": 0,
+     "dcache": "@system.cpu.dcache",
+     "dcache_port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "decodeInputBufferSize": 1,
+     "decodeInputWidth": 1,
+     "decoder": [
+      "@system.cpu.decoder"
+     ],
+     "executeBranchDelay": 0,
+     "executeCommitLimit": 1,
+     "executeForwardToAG": true,
+     "executeFuncUnits": "@system.cpu.executeFuncUnits",
+     "executeInputBufferSize": 1,
+     "executeInputWidth": 1,
+     "executeIssueLimit": 1,
+     "executeLSQMaxStoreBufferStoresPerCycle": 1,
+     "executeLSQRequestsQueueSize": 4,
+     "executeLSQStoreBufferSize": 4,
+     "executeLSQTransfersQueueSize": 8,
+     "executeMaxAccessesInMemory": 8,
+     "executeStrictCommit": true,
+     "fetch1C906BTB": true,
+     "fetch1FetchLimit": 2,
+     "fetch1LineSnapWidth": 4,
+     "fetch1LineWidth": 4,
+     "fetch1ToFetch2BackwardDelay": 0,
+     "fetch2InputBufferSize": 3,
+     "fetch2ToDecodeForwardDelay": 0,
+     "icache": "@system.cpu.icache",
+     "icache_port": "port:system.cpu.icache.cpu_side",
+     "interrupts": [
+      "@system.cpu.interrupts"
+     ],
+     "isa": [
+      "@system.cpu.isa"
+     ],
+     "l1d_xbar": "@system.cpu.l1d_xbar",
+     "mmu": "@system.cpu.mmu",
+     "type": "RiscvMinorCPU"
+    },
+    "system.cpu.branchPred": {
+     "RASSize": 4,
+     "instShiftAmt": 1,
+     "type": "BiModeBP"
+    },
+    "system.cpu.dcache": {
+     "assoc": 4,
+     "c906_lfb": false,
+     "data_latency": 0,
+     "mem_side": "port:system.cpu_axi.cpu_side_ports",
+     "mshrs": 8,
+     "prefetcher": "@system.cpu.dcache.prefetcher",
+     "replacement_policy": "@system.cpu.dcache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:65536",
+     "tag_latency": 0,
+     "tgts_per_mshr": 8,
+     "type": "Cache"
+    },
+    "system.cpu.dcache.prefetcher": {
+     "degree": 2,
+     "on_miss": true,
+     "type": "StridePrefetcher"
+    },
+    "system.cpu.dcache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.decoder": {
+     "c906_split_pairs": true,
+     "isa": "@system.cpu.isa",
+     "type": "RiscvDecoder"
+    },
+    "system.cpu.executeFuncUnits": {
+     "funcUnits": [
+      "@system.cpu.executeFuncUnits.funcUnits0",
+      "@system.cpu.executeFuncUnits.funcUnits1",
+      "@system.cpu.executeFuncUnits.funcUnits2",
+      "@system.cpu.executeFuncUnits.funcUnits3",
+      "@system.cpu.executeFuncUnits.funcUnits4",
+      "@system.cpu.executeFuncUnits.funcUnits5",
+      "@system.cpu.executeFuncUnits.funcUnits6",
+      "@system.cpu.executeFuncUnits.funcUnits7",
+      "@system.cpu.executeFuncUnits.funcUnits8"
+     ],
+     "type": "MinorFUPool"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits0.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0.timings": {
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits1.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1.timings": {
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits2.timings"
+     ],
+     "type": "MinorDefaultIntMulFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2.timings": {
+     "extraCommitLatExpr": "@system.cpu.executeFuncUnits.funcUnits2.timings.extraCommitLatExpr",
+     "postCommitLat": 2,
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2.timings.extraCommitLatExpr": {
+     "type": "C906MulDelay"
+    },
+    "system.cpu.executeFuncUnits.funcUnits3": {
+     "type": "MinorDefaultIntDivFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits4.timings"
+     ],
+     "type": "MinorDefaultFloatSimdFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits5.timings"
+     ],
+     "type": "MinorDefaultPredFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits6.timings"
+     ],
+     "type": "MinorDefaultMemFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6.timings": {
+     "extraAssumedLat": 1,
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits7": {
+     "type": "MinorDefaultMiscFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits8": {
+     "type": "MinorDefaultVecFU"
+    },
+    "system.cpu.icache": {
+     "assoc": 2,
+     "data_latency": 1,
+     "is_read_only": true,
+     "mem_side": "port:system.cpu_axi.cpu_side_ports",
+     "mshrs": 2,
+     "prefetcher": "@system.cpu.icache.prefetcher",
+     "replacement_policy": "@system.cpu.icache.replacement_policy",
+     "response_latency": 1,
+     "size": "bytes:32768",
+     "tag_latency": 1,
+     "tgts_per_mshr": 8,
+     "type": "Cache",
+     "write_buffers": 4,
+     "writeback_clean": false
+    },
+    "system.cpu.icache.prefetcher": {
+     "degree": 1,
+     "on_miss": true,
+     "type": "TaggedPrefetcher"
+    },
+    "system.cpu.icache.replacement_policy": {
+     "type": "FIFORP"
+    },
+    "system.cpu.interrupts": {
+     "type": "RiscvInterrupts"
+    },
+    "system.cpu.isa": {
+     "type": "RiscvISA"
+    },
+    "system.cpu.l1d_xbar": {
+     "forward_latency": 0,
+     "frontend_latency": 0,
+     "header_latency": 0,
+     "mem_side_ports": "port:system.cpu.dcache.cpu_side",
+     "response_from_arrival": true,
+     "response_latency": 0,
+     "snoop_response_latency": 0,
+     "type": "L2XBar"
+    },
+    "system.cpu.mmu": {
+     "dtb": "@system.cpu.mmu.dtb",
+     "itb": "@system.cpu.mmu.itb",
+     "pma_checker": "@system.cpu.mmu.pma_checker",
+     "type": "RiscvMMU"
+    },
+    "system.cpu.mmu.dtb": {
+     "c906_bare_dtlb": true,
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.dtb.walker"
+    },
+    "system.cpu.mmu.dtb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.itb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.itb.walker"
+    },
+    "system.cpu.mmu.itb.walker": {
+     "port": "port:system.cpu.l1d_xbar.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.pma_checker": {
+     "type": "PMAChecker",
+     "uncacheable": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ]
+    },
+    "system.cpu_axi": {
+     "badaddr_responder": "@system.cpu_axi.badaddr_responder",
+     "clk_domain": "@system.axi_clk_domain",
+     "default": "port:system.cpu_axi.badaddr_responder.pio",
+     "mem_side_ports": "port:system.membus.cpu_side_ports",
+     "type": "L2XBar",
+     "width": 16
+    },
+    "system.cpu_axi.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.cpu_clk_domain": {
+     "clock": "ticks:992",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.cpu_clk_domain.voltage_domain"
+    },
+    "system.cpu_clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.iobus": {
+     "type": "IOXBar"
+    },
+    "system.mem_ctrl": {
+     "clk_domain": "@system.membus.clk_domain",
+     "dram": "@system.mem_ctrl.dram",
+     "port": "port:system.membus.mem_side_ports",
+     "type": "MemCtrl"
+    },
+    "system.mem_ctrl.dram": {
+     "device_bus_width": 16,
+     "device_rowbuffer_size": "bytes:2048",
+     "devices_per_rank": 1,
+     "range": "range:1073741824:2147483648",
+     "ranks_per_channel": 2,
+     "tBURST": "ticks:5052",
+     "tCK": "ticks:1263",
+     "tCL": "ticks:13893",
+     "tCS": "ticks:2526",
+     "tRCD": "ticks:13893",
+     "tRP": "ticks:13893",
+     "tRTW": "ticks:2526",
+     "type": "DDR3_1600_8x8"
+    },
+    "system.membus": {
+     "badaddr_responder": "@system.membus.badaddr_responder",
+     "clk_domain": "@system.membus.clk_domain",
+     "default": "port:system.membus.badaddr_responder.pio",
+     "type": "SystemXBar"
+    },
+    "system.membus.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.membus.clk_domain": {
+     "clock": "ticks:2525",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.membus.clk_domain.voltage_domain"
+    },
+    "system.membus.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.platform": {
+     "ccu": "@system.platform.ccu",
+     "clint": "@system.platform.clint",
+     "gpio": "@system.platform.gpio",
+     "plic": "@system.platform.plic",
+     "rtc": "@system.platform.rtc",
+     "terminal": "@system.platform.terminal",
+     "timer": "@system.platform.timer",
+     "type": "AllwinnerD1Platform",
+     "uart0": "@system.platform.uart0"
+    },
+    "system.platform.ccu": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33558528,
+     "pio_size": 4096,
+     "read_set_below": 256,
+     "read_set_mask": 268435456,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.clint": {
+     "int_pin": "port:system.platform.rtc.int_pin",
+     "num_threads": 1,
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 335544320,
+     "type": "Clint"
+    },
+    "system.platform.gpio": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33554432,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.plic": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 268435456,
+     "pio_size": 67108864,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.rtc": {
+     "frequency": "ticks:41667",
+     "type": "RiscvRTC"
+    },
+    "system.platform.terminal": {
+     "outfile": "file",
+     "type": "Terminal"
+    },
+    "system.platform.timer": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33882112,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.uart0": {
+     "device": "@system.platform.terminal",
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 38797312,
+     "type": "AllwinnerD1Uart"
+    },
+    "system.workload": {
+     "bootloader": "image.elf",
+     "type": "RiscvBareMetal"
+    }
+   }
+  },
+  {
+   "argv": [
+    "--cpu-type=MinorCPU",
+    "--cpu-clock=1008MHz",
+    "--no-caches"
+   ],
+   "builder": "fs23",
+   "machine": {
+    "system": {
+     "bridge": "@system.bridge",
+     "cache_line_size": 64,
+     "clk_domain": "@system.clk_domain",
+     "cpu": "@system.cpu",
+     "cpu_clk_domain": "@system.cpu_clk_domain",
+     "iobus": "@system.iobus",
+     "mem_ctrl": "@system.mem_ctrl",
+     "mem_mode": "timing",
+     "mem_ranges": [
+      "range:1073741824:2147483648"
+     ],
+     "membus": "@system.membus",
+     "platform": "@system.platform",
+     "system_port": "port:system.membus.cpu_side_ports",
+     "type": "System",
+     "workload": "@system.workload"
+    },
+    "system.bridge": {
+     "cpu_side_port": "port:system.membus.mem_side_ports",
+     "delay": "ticks:50000",
+     "mem_side_port": "port:system.iobus.cpu_side_ports",
+     "ranges": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ],
+     "type": "Bridge"
+    },
+    "system.clk_domain": {
+     "clock": "ticks:10000",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.clk_domain.voltage_domain"
+    },
+    "system.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.cpu": {
+     "branchPred": "@system.cpu.branchPred",
+     "calls": [
+      [
+       "connectUncachedPorts",
+       "port:system.membus.cpu_side_ports",
+       "port:system.membus.mem_side_ports"
+      ]
+     ],
+     "clk_domain": "@system.cpu_clk_domain",
+     "cpu_id": 0,
+     "dcache_port": "port:system.membus.cpu_side_ports",
+     "decodeInputBufferSize": 1,
+     "decodeInputWidth": 1,
+     "decoder": [
+      "@system.cpu.decoder"
+     ],
+     "executeBranchDelay": 0,
+     "executeCommitLimit": 1,
+     "executeForwardToAG": true,
+     "executeFuncUnits": "@system.cpu.executeFuncUnits",
+     "executeInputBufferSize": 1,
+     "executeInputWidth": 1,
+     "executeIssueLimit": 1,
+     "executeLSQMaxStoreBufferStoresPerCycle": 1,
+     "executeLSQRequestsQueueSize": 4,
+     "executeLSQStoreBufferSize": 4,
+     "executeLSQTransfersQueueSize": 8,
+     "executeMaxAccessesInMemory": 8,
+     "executeStrictCommit": true,
+     "fetch1C906BTB": true,
+     "fetch1FetchLimit": 2,
+     "fetch1LineSnapWidth": 4,
+     "fetch1LineWidth": 4,
+     "fetch1ToFetch2BackwardDelay": 0,
+     "fetch2InputBufferSize": 3,
+     "fetch2ToDecodeForwardDelay": 0,
+     "icache_port": "port:system.membus.cpu_side_ports",
+     "interrupts": [
+      "@system.cpu.interrupts"
+     ],
+     "isa": [
+      "@system.cpu.isa"
+     ],
+     "mmu": "@system.cpu.mmu",
+     "type": "RiscvMinorCPU"
+    },
+    "system.cpu.branchPred": {
+     "RASSize": 4,
+     "instShiftAmt": 1,
+     "type": "BiModeBP"
+    },
+    "system.cpu.decoder": {
+     "c906_split_pairs": true,
+     "isa": "@system.cpu.isa",
+     "type": "RiscvDecoder"
+    },
+    "system.cpu.executeFuncUnits": {
+     "funcUnits": [
+      "@system.cpu.executeFuncUnits.funcUnits0",
+      "@system.cpu.executeFuncUnits.funcUnits1",
+      "@system.cpu.executeFuncUnits.funcUnits2",
+      "@system.cpu.executeFuncUnits.funcUnits3",
+      "@system.cpu.executeFuncUnits.funcUnits4",
+      "@system.cpu.executeFuncUnits.funcUnits5",
+      "@system.cpu.executeFuncUnits.funcUnits6",
+      "@system.cpu.executeFuncUnits.funcUnits7",
+      "@system.cpu.executeFuncUnits.funcUnits8"
+     ],
+     "type": "MinorFUPool"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits0.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits0.timings": {
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits1.timings"
+     ],
+     "type": "MinorDefaultIntFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits1.timings": {
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2": {
+     "opLat": 1,
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits2.timings"
+     ],
+     "type": "MinorDefaultIntMulFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2.timings": {
+     "extraCommitLatExpr": "@system.cpu.executeFuncUnits.funcUnits2.timings.extraCommitLatExpr",
+     "postCommitLat": 2,
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits2.timings.extraCommitLatExpr": {
+     "type": "C906MulDelay"
+    },
+    "system.cpu.executeFuncUnits.funcUnits3": {
+     "type": "MinorDefaultIntDivFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits4.timings"
+     ],
+     "type": "MinorDefaultFloatSimdFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits4.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits5.timings"
+     ],
+     "type": "MinorDefaultPredFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits5.timings": {
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6": {
+     "timings": [
+      "@system.cpu.executeFuncUnits.funcUnits6.timings"
+     ],
+     "type": "MinorDefaultMemFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits6.timings": {
+     "extraAssumedLat": 1,
+     "srcRegsRelativeLats": [
+      0
+     ],
+     "type": "MinorFUTiming"
+    },
+    "system.cpu.executeFuncUnits.funcUnits7": {
+     "type": "MinorDefaultMiscFU"
+    },
+    "system.cpu.executeFuncUnits.funcUnits8": {
+     "type": "MinorDefaultVecFU"
+    },
+    "system.cpu.interrupts": {
+     "type": "RiscvInterrupts"
+    },
+    "system.cpu.isa": {
+     "type": "RiscvISA"
+    },
+    "system.cpu.mmu": {
+     "dtb": "@system.cpu.mmu.dtb",
+     "itb": "@system.cpu.mmu.itb",
+     "pma_checker": "@system.cpu.mmu.pma_checker",
+     "type": "RiscvMMU"
+    },
+    "system.cpu.mmu.dtb": {
+     "c906_bare_dtlb": true,
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.dtb.walker"
+    },
+    "system.cpu.mmu.dtb.walker": {
+     "port": "port:system.membus.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.itb": {
+     "size": 128,
+     "type": "RiscvTLB",
+     "walker": "@system.cpu.mmu.itb.walker"
+    },
+    "system.cpu.mmu.itb.walker": {
+     "port": "port:system.membus.cpu_side_ports",
+     "type": "RiscvPagetableWalker"
+    },
+    "system.cpu.mmu.pma_checker": {
+     "type": "PMAChecker",
+     "uncacheable": [
+      "range:33554432:33558528",
+      "range:33558528:33562624",
+      "range:33882112:33886208",
+      "range:38797312:38798336",
+      "range:268435456:335544320",
+      "range:335544320:335593472"
+     ]
+    },
+    "system.cpu_clk_domain": {
+     "clock": "ticks:992",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.cpu_clk_domain.voltage_domain"
+    },
+    "system.cpu_clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.iobus": {
+     "type": "IOXBar"
+    },
+    "system.mem_ctrl": {
+     "clk_domain": "@system.membus.clk_domain",
+     "dram": "@system.mem_ctrl.dram",
+     "port": "port:system.membus.mem_side_ports",
+     "type": "MemCtrl"
+    },
+    "system.mem_ctrl.dram": {
+     "device_bus_width": 16,
+     "device_rowbuffer_size": "bytes:2048",
+     "devices_per_rank": 1,
+     "range": "range:1073741824:2147483648",
+     "ranks_per_channel": 2,
+     "tBURST": "ticks:5052",
+     "tCK": "ticks:1263",
+     "tCL": "ticks:13893",
+     "tCS": "ticks:2526",
+     "tRCD": "ticks:13893",
+     "tRP": "ticks:13893",
+     "tRTW": "ticks:2526",
+     "type": "DDR3_1600_8x8"
+    },
+    "system.membus": {
+     "badaddr_responder": "@system.membus.badaddr_responder",
+     "clk_domain": "@system.membus.clk_domain",
+     "default": "port:system.membus.badaddr_responder.pio",
+     "type": "SystemXBar"
+    },
+    "system.membus.badaddr_responder": {
+     "type": "BadAddr",
+     "warn_access": "warn"
+    },
+    "system.membus.clk_domain": {
+     "clock": "ticks:2525",
+     "type": "SrcClockDomain",
+     "voltage_domain": "@system.membus.clk_domain.voltage_domain"
+    },
+    "system.membus.clk_domain.voltage_domain": {
+     "type": "VoltageDomain"
+    },
+    "system.platform": {
+     "ccu": "@system.platform.ccu",
+     "clint": "@system.platform.clint",
+     "gpio": "@system.platform.gpio",
+     "plic": "@system.platform.plic",
+     "rtc": "@system.platform.rtc",
+     "terminal": "@system.platform.terminal",
+     "timer": "@system.platform.timer",
+     "type": "AllwinnerD1Platform",
+     "uart0": "@system.platform.uart0"
+    },
+    "system.platform.ccu": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33558528,
+     "pio_size": 4096,
+     "read_set_below": 256,
+     "read_set_mask": 268435456,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.clint": {
+     "int_pin": "port:system.platform.rtc.int_pin",
+     "num_threads": 1,
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 335544320,
+     "type": "Clint"
+    },
+    "system.platform.gpio": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33554432,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.plic": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 268435456,
+     "pio_size": 67108864,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.rtc": {
+     "frequency": "ticks:41667",
+     "type": "RiscvRTC"
+    },
+    "system.platform.terminal": {
+     "outfile": "file",
+     "type": "Terminal"
+    },
+    "system.platform.timer": {
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 33882112,
+     "pio_size": 4096,
+     "type": "AllwinnerD1RegFile"
+    },
+    "system.platform.uart0": {
+     "device": "@system.platform.terminal",
+     "pio": "port:system.iobus.mem_side_ports",
+     "pio_addr": 38797312,
+     "type": "AllwinnerD1Uart"
+    },
+    "system.workload": {
+     "bootloader": "image.elf",
+     "type": "RiscvBareMetal"
+    }
+   }
+  }
+ ]
+}

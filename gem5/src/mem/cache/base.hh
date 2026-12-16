@@ -298,6 +298,9 @@ class BaseCache : public ClockedObject
 
         bool mustSendRetry;
 
+        /** Retry an index conflict without globally blocking the cache. */
+        void retryNextCycle();
+
       private:
 
         void processSendRetry();
@@ -903,6 +906,17 @@ class BaseCache : public ClockedObject
      */
     const Cycles forwardLatency;
 
+    /** Optional OpenC906 L1D fill interlock and replacement lookup. */
+    const bool c906Lfb;
+    Tick nextRdlGrant = 0;
+    Tick firstRdlConflict = 0;
+    Tick nextDemandEdge = 0;
+    static constexpr Addr C906IndexMask = 0xfc0; // PA[11:6]
+    bool needsFillReplay(PacketPtr pkt) const;
+    bool usesDemandPort(PacketPtr pkt) const;
+    bool rdlPortBusy(PacketPtr pkt) const;
+    Tick reserveRdl(Tick allocated);
+
     /** The latency to fill a cache block */
     const Cycles fillLatency;
 
@@ -1170,6 +1184,11 @@ class BaseCache : public ClockedObject
 
     MSHR *allocateMissBuffer(PacketPtr pkt, Tick time, bool sched_send = true)
     {
+        if (c906Lfb && !pkt->req->isUncacheable() &&
+            (pkt->cmd == MemCmd::ReadReq || pkt->cmd == MemCmd::WriteReq ||
+             pkt->cmd == MemCmd::HardPFReq)) {
+            time = reserveRdl(time);
+        }
         MSHR *mshr = mshrQueue.allocate(pkt->getBlockAddr(blkSize), blkSize,
                                         pkt, time, order++,
                                         allocOnFill(pkt->cmd));

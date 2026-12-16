@@ -24,9 +24,13 @@
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 from m5.objects.InstDecoder import InstDecoder
+from m5.params import Param
 
 
 class RiscvDecoder(InstDecoder):
     type = "RiscvDecoder"
     cxx_class = "gem5::RiscvISA::Decoder"
     cxx_header = "arch/riscv/decoder.hh"
+    c906_split_pairs = Param.Bool(
+        False, "Issue XTheadMemPair as two scalar C906 memory operations"
+    )

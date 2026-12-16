@@ -32,6 +32,15 @@ from m5.objects.RiscvDecoder import RiscvDecoder
 from m5.objects.RiscvMMU import RiscvMMU
 from m5.objects.RiscvInterrupts import RiscvInterrupts
 from m5.objects.RiscvISA import RiscvISA
+from m5.objects.TimingExpr import TimingExpr
+
+
+class C906MulDelay(TimingExpr):
+    """Extra EX1 cycles for an iterative RV64 multiply on OpenC906."""
+
+    type = "C906MulDelay"
+    cxx_header = "arch/riscv/c906_mul_delay.hh"
+    cxx_class = "gem5::RiscvISA::C906MulDelay"
 
 
 class RiscvCPU:

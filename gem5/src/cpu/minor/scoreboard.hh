@@ -44,6 +44,7 @@
 #ifndef __CPU_MINOR_SCOREBOARD_HH__
 #define __CPU_MINOR_SCOREBOARD_HH__
 
+#include <array>
 #include <vector>
 
 #include "base/named.hh"
@@ -51,6 +52,7 @@
 #include "cpu/minor/cpu.hh"
 #include "cpu/minor/dyn_inst.hh"
 #include "cpu/minor/trace.hh"
+#include "cpu/op_class.hh"
 #include "cpu/reg_class.hh"
 
 namespace gem5
@@ -102,13 +104,27 @@ class Scoreboard : public Named
      *  respect to instructions with unpredictable result timing */
     std::vector<Cycles> returnCycle;
 
+    /** Identify the completed producer for LSU-only forwarding. */
+    std::vector<bool> completedLoad;
+
     /** The execute sequence number of the most recent inst to generate this
      *  register value */
     std::vector<InstSeqNum> writingInst;
 
+    // On the C906, forwarding a value and accepting another writer
+    // from a different unit are separate events. The integer writeback
+    // table allows up to two outstanding writers from the same unit.
+    struct Writer
+    {
+        OpClass unit = No_OpClass;
+        InstSeqNum seq = 0;
+        Cycles ready{0};
+    };
+    std::vector<std::array<Writer, 2>> writers;
+
   public:
     Scoreboard(const std::string &name,
-            const BaseISA::RegClasses& reg_classes) :
+            const BaseISA::RegClasses& reg_classes, bool track_writes = false) :
         Named(name),
         regClasses(reg_classes),
         intRegOffset(0),
@@ -124,7 +140,9 @@ class Scoreboard : public Named
         numUnpredictableResults(numRegs, 0),
         fuIndices(numRegs, invalidFUIndex),
         returnCycle(numRegs, Cycles(0)),
-        writingInst(numRegs, 0)
+        completedLoad(numRegs, false),
+        writingInst(numRegs, 0),
+        writers(track_writes ? floatRegOffset : 0)
     { }
 
   public:
@@ -140,9 +158,9 @@ class Scoreboard : public Named
     void markupInstDests(MinorDynInstPtr inst, Cycles retire_time,
         ThreadContext *thread_context, bool mark_unpredictable);
 
-    /** Clear down the dependencies for this instruction.  clear_unpredictable
-     *  must match mark_unpredictable for the same inst. */
-    void clearInstDests(MinorDynInstPtr inst, bool clear_unpredictable);
+    /** Release the reservations recorded by markupInstDests. */
+    void clearInstDests(MinorDynInstPtr inst, bool keep_load_timing,
+        Cycles forward_at);
 
     /** Returns the exec sequence number of the most recent inst on
      *  which the given inst depends.  Useful for determining which
@@ -156,7 +174,8 @@ class Scoreboard : public Named
     bool canInstIssue(MinorDynInstPtr inst,
         const std::vector<Cycles> *src_reg_relative_latencies,
         const std::vector<bool> *cant_forward_from_fu_indices,
-        Cycles now, ThreadContext *thread_context);
+        Cycles now, ThreadContext *thread_context,
+        bool *load_to_branch = nullptr);
 
     /** MinorTraceIF interface */
     void minorTrace() const;

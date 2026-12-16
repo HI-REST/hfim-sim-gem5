@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+#
+# Single-run images stop at fim_exit. The backend and platform come from
+# _timing.yaml. Listing only the stop here would drop all five timing
+# options. Keep the two lists in sync when adapting this example.
+
+include: _timing.yaml
+gem5_args:
+  - --axi-divider=2
+  - --dram-bus-clock=396MHz
+  - --dram-ranks=2
+  - --dram-device-width=16
+  - --dram-tck=1263ps
+  - --stop-at-fim-exit

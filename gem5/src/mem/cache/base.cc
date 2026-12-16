@@ -97,6 +97,7 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
       lookupLatency(p.tag_latency),
       dataLatency(p.data_latency),
       forwardLatency(p.tag_latency),
+      c906Lfb(p.c906_lfb),
       fillLatency(p.data_latency),
       responseLatency(p.response_latency),
       sequentialAccess(p.sequential_access),
@@ -114,6 +115,11 @@ BaseCache::BaseCache(const BaseCacheParams &p, unsigned blk_size)
       system(p.system),
       stats(*this)
 {
+    fatal_if(c906Lfb && (blkSize != 64 || p.mshrs != 8 || p.assoc != 4 ||
+                          p.size != 32768 || isReadOnly),
+             "C906 LFB requires a 32 KiB four-way L1D, 64 B lines and "
+             "eight fill slots");
+
     // the MSHR queue has no reserve entries as we check the MSHR
     // queue on every single allocation, whereas the write queue has
     // as many reserve entries as we have MSHRs, since every MSHR may
@@ -168,6 +174,60 @@ BaseCache::CacheResponsePort::clearBlocked()
         // @TODO: need to find a better time (next cycle?)
         cache.schedule(sendRetryEvent, curTick() + 1);
     }
+}
+
+void
+BaseCache::CacheResponsePort::retryNextCycle()
+{
+    assert(!blocked && !mustSendRetry && !sendRetryEvent.scheduled());
+    mustSendRetry = true;
+    cache.schedule(sendRetryEvent, cache.clockEdge(Cycles(1)));
+}
+
+bool
+BaseCache::usesDemandPort(PacketPtr pkt) const
+{
+    return c906Lfb && !pkt->isExpressSnoop() &&
+        (pkt->cmd == MemCmd::ReadReq || pkt->cmd == MemCmd::WriteReq) &&
+        !pkt->req->isUncacheable();
+}
+
+bool
+BaseCache::needsFillReplay(PacketPtr pkt) const
+{
+    // aq_lsu_dc only replays misses. Both virtual groups of four
+    // ways use the same physical index in aq_lsu_lfb_entry.
+    return usesDemandPort(pkt) &&
+        mshrQueue.hasIndex(pkt->getAddr(), C906IndexMask) &&
+        !tags->findBlock(pkt->getAddr(), pkt->isSecure());
+}
+
+Tick
+BaseCache::reserveRdl(Tick allocated)
+{
+    // aq_lsu_lfb_entry enters WRDL on allocation. The next edge may
+    // grant the single aq_lsu_rdl. For a clean victim its grant,
+    // dirty read, dirty update and check precede the AXI read request.
+    // Retain gem5's own writeback handling for actual dirty evictions.
+    const Tick grant = std::max(std::max(allocated, clockEdge()) +
+                               clockPeriod(), nextRdlGrant);
+    // The dirty read takes the shared D-cache port one edge after the
+    // grant. This inhibits the next DC access from AG (aq_lsu_arb).
+    // Consecutive grants are a single train, four clocks apart.
+    if (grant != nextRdlGrant)
+        firstRdlConflict = grant + 2 * clockPeriod();
+    nextRdlGrant = grant + 4 * clockPeriod();
+    return nextRdlGrant;
+}
+
+bool
+BaseCache::rdlPortBusy(PacketPtr pkt) const
+{
+    if (!usesDemandPort(pkt) || curTick() >= nextRdlGrant)
+        return false;
+    const Tick edge = clockEdge();
+    return edge >= firstRdlConflict && edge < nextRdlGrant &&
+        (edge - firstRdlConflict) % (4 * clockPeriod()) == 0;
 }
 
 void
@@ -914,7 +974,8 @@ BaseCache::getNextQueueEntry()
                 prefetcher->pfHitInCache();
                 // free the request and packet
                 delete pkt;
-            } else if (mshrQueue.findMatch(pf_addr, pkt->isSecure())) {
+            } else if (mshrQueue.findMatch(pf_addr, pkt->isSecure()) ||
+                       (c906Lfb && mshrQueue.hasIndex(pf_addr, C906IndexMask))) {
                 DPRINTF(HWPrefetch, "Prefetch %#x has hit in a MSHR, "
                         "dropped.\n", pf_addr);
                 prefetcher->pfHitInMSHR();
@@ -932,6 +993,12 @@ BaseCache::getNextQueueEntry()
                 assert(pkt->req->requestorId() < system->maxRequestors());
                 stats.cmdStats(pkt).mshrMisses[pkt->req->requestorId()]++;
 
+                // The C906 shares the replacement lookup with demand
+                // fills. Let the queue schedule the resulting ready time.
+                if (c906Lfb) {
+                    allocateMissBuffer(pkt, curTick(), false);
+                    return nullptr;
+                }
                 // allocate an MSHR and return it, note
                 // that we send the packet straight away, so do not
                 // schedule the send
@@ -2623,6 +2690,20 @@ BaseCache::CpuSidePort::tryTiming(PacketPtr pkt)
         // either already committed to send a retry, or blocked
         mustSendRetry = true;
         return false;
+    } else if (cache.usesDemandPort(pkt) &&
+               cache.clockEdge() < cache.nextDemandEdge) {
+        DPRINTF(Cache, "Replay for occupied D-cache port: %s\n", pkt->print());
+        retryNextCycle();
+        return false;
+    } else if (cache.rdlPortBusy(pkt)) {
+        DPRINTF(Cache, "Replay for RDL port: %s\n", pkt->print());
+        retryNextCycle();
+        return false;
+    } else if (cache.needsFillReplay(pkt)) {
+        DPRINTF(Cache, "Replay for in-flight D-cache index: %s\n",
+                pkt->print());
+        retryNextCycle();
+        return false;
     }
     mustSendRetry = false;
     return true;
@@ -2640,6 +2721,11 @@ BaseCache::CpuSidePort::recvTimingReq(PacketPtr pkt)
         assert(success);
         return true;
     } else if (tryTiming(pkt)) {
+        // A retry can arrive on the edge of a fresh access. Both need
+        // the same port (aq_lsu_arb). Only an accepted transfer occupies
+        // the port, never a speculative tryTiming probe.
+        if (cache.usesDemandPort(pkt))
+            cache.nextDemandEdge = cache.clockEdge(Cycles(1));
         cache.recvTimingReq(pkt);
         return true;
     }
