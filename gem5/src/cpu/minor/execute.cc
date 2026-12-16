@@ -72,6 +72,7 @@ Execute::Execute(const std::string &name_,
     issueLimit(params.executeIssueLimit),
     memoryIssueLimit(params.executeMemoryIssueLimit),
     commitLimit(params.executeCommitLimit),
+    strictCommit(params.executeStrictCommit),
     memoryCommitLimit(params.executeMemoryCommitLimit),
     processMoreThanOneInput(params.executeCycleInput),
     fuDescriptions(*params.executeFuncUnits),
@@ -79,6 +80,7 @@ Execute::Execute(const std::string &name_,
     setTraceTimeOnCommit(params.executeSetTraceTimeOnCommit),
     setTraceTimeOnIssue(params.executeSetTraceTimeOnIssue),
     allowEarlyMemIssue(params.executeAllowEarlyMemoryIssue),
+    forwardToAG(params.executeForwardToAG),
     noCostFUIndex(fuDescriptions.funcUnits.size() + 1),
     lsq(name_ + ".lsq", name_ + ".dcache_port",
         cpu_, *this,
@@ -94,6 +96,11 @@ Execute::Execute(const std::string &name_,
     issuePriority(0),
     commitPriority(0)
 {
+    fatal_if(forwardToAG && (issueLimit != 1 || commitLimit != 1 ||
+             params.numThreads != 1 || !allowEarlyMemIssue),
+             "%s: executeForwardToAG requires one thread, single issue, "
+             "single commit and early memory issue", name_);
+
     if (commitLimit < 1) {
         fatal("%s: executeCommitLimit must be >= 1 (%d)\n", name_,
             commitLimit);
@@ -181,7 +188,8 @@ Execute::Execute(const std::string &name_,
         const auto &regClasses = cpu.threads[tid]->getIsaPtr()->regClasses();
 
         /* Scoreboards */
-        scoreboard.emplace_back(name_ + ".scoreboard" + tid_str, regClasses);
+        scoreboard.emplace_back(name_ + ".scoreboard" + tid_str, regClasses,
+            forwardToAG);
 
         /* In-flight instruction records */
         executeInfo[tid].inFlightInsts =  new Queue<QueuedInst,
@@ -219,6 +227,9 @@ Execute::popInput(ThreadID tid)
 void
 Execute::tryToBranch(MinorDynInstPtr inst, Fault fault, BranchData &branch)
 {
+    if (inst->loadToBranch && fault == NoFault)
+        branchUnitBusy = true;
+
     ThreadContext *thread = cpu.getContext(inst->id.threadId);
     const std::unique_ptr<PCStateBase> pc_before(inst->pc->clone());
     std::unique_ptr<PCStateBase> target(thread->pcState().clone());
@@ -447,13 +458,9 @@ Execute::takeInterrupt(ThreadID thread_id, BranchData &branch)
 }
 
 bool
-Execute::executeMemRefInst(MinorDynInstPtr inst, BranchData &branch,
-    bool &passed_predicate, Fault &fault)
+Execute::executeMemRefInst(MinorDynInstPtr inst, Fault &fault)
 {
     bool issued = false;
-
-    /* Set to true if the mem op. is issued and sent to the mem system */
-    passed_predicate = false;
 
     if (!lsq.canRequest()) {
         /* Not acting on instruction yet as the memory
@@ -493,11 +500,9 @@ Execute::executeMemRefInst(MinorDynInstPtr inst, BranchData &branch,
                 DPRINTF(MinorMem, "No memory access for inst: %s\n", *inst);
                 assert(context.readPredicate());
             }
-            passed_predicate = context.readPredicate();
-
             /* Set predicate in tracing */
             if (inst->traceData)
-                inst->traceData->setPredicate(passed_predicate);
+                inst->traceData->setPredicate(context.readPredicate());
 
             /* If the instruction didn't pass its predicate
              * or it is a predicated vector instruction and the
@@ -517,6 +522,59 @@ Execute::executeMemRefInst(MinorDynInstPtr inst, BranchData &branch,
     }
 
     return issued;
+}
+
+bool
+Execute::forwardLoad(MinorDynInstPtr inst, const FUPipeline &fu)
+{
+    const ThreadID tid = inst->id.threadId;
+    const auto &thread = executeInfo[tid];
+    const auto &op = inst->staticInst;
+
+    // At issue, commit has already supplied the previous EX1 result.
+    // Keep dependent, ordered and multi-cycle operations on the FU path.
+    // The LSQ checks the head again for strictly ordered accesses.
+    if (!instIsRightStream(inst) || !inst->canEarlyIssue ||
+        thread.drainState != NotDraining || !thread.inFUMemInsts->empty() ||
+        inst->instToWaitFor || lsq.getLastMemBarrier(tid) ||
+        fu.description.opLat != Cycles(1) ||
+        fu.description.issueLat != Cycles(1) ||
+        inst->extraCommitDelay != Cycles(0) || inst->extraCommitDelayExpr ||
+        op->opClass() != MemReadOp || !op->isLoad() || op->isAtomic() ||
+        (op->isMicroop() && !op->isMemPairPart()) ||
+        op->isPrefetch() || op->isNonSpeculative() ||
+        op->isReadBarrier() || op->isWriteBarrier() || op->isSerializing() ||
+        op->numDestRegs() != 1)
+        return false;
+
+    // aq_lsu_dc can allocate a new fill while older loads miss. Allow
+    // consecutive loads with ready addresses only. The scoreboard
+    // already limits writes to the same register to two, including
+    // both parts of a load pair. A repeated destination alone does
+    // not make the second address depend on the first result.
+    // The LSQ owns the requests and retires them in order.
+    for (const auto &entry : *thread.inFlightInsts) {
+        const auto &prior = entry.inst;
+        if (prior == inst)
+            break;
+        if (!prior->issuedAtAG || !prior->inLSQ || prior->isFault() ||
+            prior->translationFault != NoFault || !instIsRightStream(prior))
+            return false;
+    }
+
+    Fault fault = NoFault;
+    if (!executeMemRefInst(inst, fault) || fault != NoFault) {
+        // An initiation fault is retried at the normal FU head. Translation
+        // faults with an LSQ entry complete via handleMemResponse.
+        assert(!inst->inLSQ);
+        return false;
+    }
+
+    assert(inst->inLSQ);
+    inst->issuedAtAG = true;
+    inst->fuIndex = 0;
+    DPRINTF(MinorExecute, "Address ready at issue: %s\n", *inst);
+    return true;
 }
 
 /** Increment a cyclic buffer index for indices [0, cycle_size-1] */
@@ -543,6 +601,26 @@ cyclicIndexDec(unsigned int index, unsigned int cycle_size)
     return ret;
 }
 
+// The C906 BJU cancels the next EX1 on redirect (aq_idu_id_ctrl).
+// On the FU fallback path Minor can start an access before resolving an
+// older redirect in the same commit loop. Track that dependency at issue.
+static bool
+blocksEarlyAccess(const MinorDynInst &prior, const BaseISA &isa)
+{
+    if (prior.isFault() || prior.translationFault != NoFault)
+        return true;
+    if (!prior.isInst())
+        return false;
+
+    // aq_idu_id_decd rejects FP operations with FS off at decode. Minor
+    // discovers this only at execute. A CSR write serializes and refetches
+    // the next stream, so the current FS applies to this instruction.
+    const auto &op = prior.staticInst;
+    return prior.isNoCostInst() || op->isControl() || op->isSerializing() ||
+        op->isSquashAfter() || op->isNonSpeculative() ||
+        (op->isFloating() && isa.floatingPointDisabled());
+}
+
 unsigned int
 Execute::issue(ThreadID thread_id)
 {
@@ -552,6 +630,16 @@ Execute::issue(ThreadID thread_id)
     /* Early termination if we have no instructions */
     if (!insts_in)
         return 0;
+
+    // A multi-step operation occupies the dispatch stage until its
+    // variable execution delay has elapsed. The result interlock survives
+    // retirement, so independent work can then continue.
+    if (!thread.inFlightInsts->empty()) {
+        const auto &head = thread.inFlightInsts->front().inst;
+        if (head->postCommitLat != Cycles(0) &&
+            head->minimumCommitCycle > cpu.curCycle())
+            return 0;
+    }
 
     /* Start from the first FU */
     unsigned int fu_index = 0;
@@ -591,6 +679,26 @@ Execute::issue(ThreadID thread_id)
                 *inst, thread.streamSeqNum);
             issued = true;
             discarded = true;
+        } else if (forwardToAG && inst->isInst() &&
+                   inst->staticInst->isFullMemBarrier() &&
+                   lsq.getLastMemBarrier(thread_id)) {
+            // aq_cp0_fence_inst waits for LSU completion. Minor keeps
+            // a single barrier per thread. Keep that owner until its
+            // stores drain or the barrier is discarded, otherwise a
+            // later fence can release an intervening access early.
+            break;
+        } else if (forwardToAG && inst->isMemRef() &&
+                   (lsq.translating() || !lsq.canRequest())) {
+            // aq_lsu_ag holds a miss until the page attributes arrive.
+            // Keep the next access at dispatch. Sending it through the
+            // ordinary FU on queue pressure would make an independent
+            // load wait for all older memory responses instead.
+            break;
+        } else if (branchUnitBusy && inst->isInst() &&
+                   inst->staticInst->isControl()) {
+            // aq_iu_bju asserts iu_idu_bju_full while the dependency
+            // entry resolves. Other EX1 units can accept an instruction.
+            break;
         } else {
             /* Try and issue an instruction into an FU, assume we didn't and
              * fix that in the loop */
@@ -667,13 +775,15 @@ Execute::issue(ThreadID thread_id)
                     const std::vector<bool> *cant_forward_from_fu_indices =
                         &(fu->cantForwardFromFUIndices);
 
+                    bool load_to_branch = false;
                     if (timing && timing->suppress) {
                         DPRINTF(MinorExecute, "Can't issue inst: %s as extra"
                             " decoding is suppressing it\n",
                             *inst);
                     } else if (!scoreboard[thread_id].canInstIssue(inst,
                         src_latencies, cant_forward_from_fu_indices,
-                        cpu.curCycle(), cpu.getContext(thread_id)))
+                        cpu.curCycle(), cpu.getContext(thread_id),
+                        &load_to_branch))
                     {
                         DPRINTF(MinorExecute, "Can't issue inst: %s yet\n",
                             *inst);
@@ -696,6 +806,7 @@ Execute::issue(ThreadID thread_id)
                                 timing->extraCommitLatExpr;
                             extra_assumed_lat =
                                 timing->extraAssumedLat;
+                            inst->postCommitLat = timing->postCommitLat;
                         }
 
                         issued_mem_ref = inst->isMemRef();
@@ -704,6 +815,7 @@ Execute::issue(ThreadID thread_id)
 
                         /* Decorate the inst with FU details */
                         inst->fuIndex = fu_index;
+                        inst->loadToBranch = load_to_branch;
                         inst->extraCommitDelay = extra_dest_retire_lat;
                         inst->extraCommitDelayExpr =
                             extra_dest_retire_lat_expr;
@@ -716,6 +828,20 @@ Execute::issue(ThreadID thread_id)
                                 inst->instToWaitFor =
                                     scoreboard[thread_id].execSeqNumToWaitFor(inst,
                                         cpu.getContext(thread_id));
+
+                                if (forwardToAG) {
+                                    const auto *isa =
+                                        cpu.getContext(thread_id)->getIsaPtr();
+                                    for (const auto &entry :
+                                         *thread.inFlightInsts) {
+                                        const auto &prior = entry.inst;
+                                        if (blocksEarlyAccess(*prior, *isa)) {
+                                            inst->instToWaitFor = std::max(
+                                                inst->instToWaitFor,
+                                                prior->id.execSeqNum);
+                                        }
+                                    }
+                                }
 
                                 if (lsq.getLastMemBarrier(thread_id) >
                                     inst->instToWaitFor)
@@ -737,18 +863,26 @@ Execute::issue(ThreadID thread_id)
 
                                 inst->canEarlyIssue = true;
                             }
-                            /* Also queue this instruction in the memory ref
-                             *  queue to ensure in-order issue to the LSQ */
-                            DPRINTF(MinorExecute, "Pushing mem inst: %s\n",
-                                *inst);
-                            thread.inFUMemInsts->push(fu_inst);
                         }
 
-                        /* Issue to FU */
-                        fu->push(fu_inst);
                         /* And start the countdown on activity to allow
                          *  this instruction to get to the end of its FU */
                         cpu.activityRecorder->activity();
+
+                        // On a C906 the load-use interval starts when AG
+                        // can advance. FU dispatch alone says nothing
+                        // about a deferred request, retry or cache miss.
+                        // Wait for the actual reply, then apply any
+                        // remaining EX2 forwarding interlock.
+                        const bool ag_load = forwardToAG && issued_mem_ref &&
+                            inst->staticInst->opClass() == MemReadOp &&
+                            inst->staticInst->isLoad() &&
+                            !inst->staticInst->isAtomic() &&
+                            (!inst->staticInst->isMicroop() ||
+                             inst->staticInst->isMemPairPart());
+                        if (ag_load)
+                            inst->loadForwardDelay =
+                                fu->description.opLat + extra_assumed_lat;
 
                         /* Mark the destinations for this instruction as
                          *  busy */
@@ -757,11 +891,24 @@ Execute::issue(ThreadID thread_id)
                             extra_dest_retire_lat +
                             extra_assumed_lat,
                             cpu.getContext(thread_id),
-                            issued_mem_ref && extra_assumed_lat == Cycles(0));
+                            ag_load || inst->postCommitLat != Cycles(0) ||
+                            (issued_mem_ref && extra_assumed_lat == Cycles(0)));
 
                         /* Push the instruction onto the inFlight queue so
                          *  it can be committed in order */
                         thread.inFlightInsts->push(fu_inst);
+
+                        if (!(issued_mem_ref && forwardToAG &&
+                              forwardLoad(inst, *fu))) {
+                            // A load already in the LSQ must not enter the
+                            // memory FU a second time.
+                            if (issued_mem_ref) {
+                                DPRINTF(MinorExecute, "Pushing mem inst: %s\n",
+                                    *inst);
+                                thread.inFUMemInsts->push(fu_inst);
+                            }
+                            fu->push(fu_inst);
+                        }
 
                         issued = true;
                     }
@@ -925,9 +1072,7 @@ Execute::commitInst(MinorDynInstPtr inst, bool early_memory_issue,
          *  memory queues.  When a response comes back from memory,
          *  Execute::commit will commit it.
          */
-        bool predicate_passed = false;
-        bool completed_mem_inst = executeMemRefInst(inst, branch,
-            predicate_passed, fault);
+        bool completed_mem_inst = executeMemRefInst(inst, fault);
 
         if (completed_mem_inst && fault != NoFault) {
             if (early_memory_issue) {
@@ -1375,19 +1520,32 @@ Execute::commit(ThreadID thread_id, bool only_commit_microops, bool discard,
                 lsq.completeMemBarrierInst(inst, committed_inst);
             }
 
-            scoreboard[thread_id].clearInstDests(inst, inst->isMemRef());
+            const bool keep_load_timing = committed_inst &&
+                inst->loadForwardDelay != Cycles(0) && fault == NoFault;
+            const bool delayed = inst->postCommitLat != Cycles(0);
+            const Cycles forward_at =
+                delayed && committed_inst && fault == NoFault ?
+                cpu.curCycle() + inst->postCommitLat : Cycles(0);
+            Cycles wake_until = keep_load_timing ?
+                inst->loadForwardAt : forward_at;
+            if (forwardToAG && wake_until != Cycles(0))
+                ++wake_until; // The writeback edge follows forwarding.
+            if (wake_until > forwardingUntil)
+                forwardingUntil = wake_until;
+            scoreboard[thread_id].clearInstDests(inst, keep_load_timing,
+                forward_at);
         }
 
         /* Handle per-cycle instruction counting */
         if (committed_inst) {
-            bool is_no_cost_inst = inst->isNoCostInst();
-
-            /* Don't show no cost instructions as having taken a commit
-             *  slot */
-            if (debug::MinorTrace && !is_no_cost_inst)
+            // A barrier can wait behind a load, then retire alongside
+            // its successor if it is treated as free. A scalar retirement
+            // port always needs a slot even if no FU was required.
+            const bool occupies_slot = strictCommit || !inst->isNoCostInst();
+            if (debug::MinorTrace && occupies_slot)
                 ex_info.instsBeingCommitted.insts[num_insts_committed] = inst;
 
-            if (!is_no_cost_inst)
+            if (occupies_slot)
                 num_insts_committed++;
 
             if (num_insts_committed == commitLimit)
@@ -1420,6 +1578,8 @@ Execute::isInbetweenInsts(ThreadID thread_id) const
 void
 Execute::evaluate()
 {
+    branchUnitBusy = false;
+
     if (!inp.outputWire->isBubble())
         inputBuffer[inp.outputWire->threadId].setTail(*inp.outputWire);
 
@@ -1433,9 +1593,17 @@ Execute::evaluate()
 
     /* Check interrupts first.  Will halt commit if interrupt found */
     bool interrupted = false;
-    ThreadID interrupt_tid = checkInterrupts(branch, interrupted);
+    const bool resolving = !pendingRedirect.isBubble();
+    ThreadID interrupt_tid = resolving ? InvalidThreadID :
+        checkInterrupts(branch, interrupted);
 
-    if (interrupt_tid != InvalidThreadID) {
+    if (resolving) {
+        // The stream was invalidated at commit. Finish the registered
+        // redirect before accepting a new interrupt or another branch.
+        assert(branch.isBubble());
+        branch = pendingRedirect;
+        pendingRedirect = BranchData::bubble();
+    } else if (interrupt_tid != InvalidThreadID) {
         /* Signalling an interrupt this cycle, not issuing/committing from
          * any other threads */
     } else if (!branch.isBubble()) {
@@ -1579,6 +1747,7 @@ Execute::evaluate()
        (interrupted ? " (interrupted)" : ""));
 
     bool need_to_tick =
+       cpu.curCycle() < forwardingUntil || /* Pending result interlock */
        num_issued != 0 || /* Issued some insts this cycle */
        !becoming_stalled || /* Some FU pipelines can still move */
        can_issue_next || /* Can still issue a new inst */
@@ -1589,6 +1758,15 @@ Execute::evaluate()
     if (!need_to_tick) {
         DPRINTF(Activity, "The next cycle might be skippable as there are no"
             " advanceable FUs\n");
+    }
+
+    // OpenC906 aq_iu_bju resolves an LSU-dependent conditional via
+    // bju_entry_pop. A correct prediction keeps running, while a
+    // redirect reaches the front end one cycle later.
+    if (!resolving && branch.isStreamChange() && branch.inst->loadToBranch) {
+        pendingRedirect = branch;
+        branch = BranchData::bubble();
+        need_to_tick = true;
     }
 
     /* Wake up if we need to tick again */
@@ -1846,7 +2024,7 @@ Execute::drain()
 bool
 Execute::isDrained()
 {
-    if (!lsq.isDrained())
+    if (!lsq.isDrained() || !pendingRedirect.isBubble())
         return false;
 
     for (ThreadID tid = 0; tid < cpu.numThreads; tid++) {

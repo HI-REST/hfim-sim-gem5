@@ -78,7 +78,7 @@ SimObject('RiscvSeWorkload.py', sim_objects=[
 SimObject('RiscvTLB.py', sim_objects=['RiscvPagetableWalker', 'RiscvTLB'],
     tags='riscv isa')
 
-SimObject('RiscvCPU.py', sim_objects=[], tags='riscv isa')
+SimObject('RiscvCPU.py', sim_objects=['C906MulDelay'], tags='riscv isa')
 
 DebugFlag('RiscvMisc', tags='riscv isa')
 DebugFlag('PMP', tags='riscv isa')

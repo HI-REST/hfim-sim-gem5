@@ -86,6 +86,9 @@ class Execute : public Named
     /** Number of instructions that can be committed per cycle */
     unsigned int commitLimit;
 
+    /** Include No_OpClass instructions in the retirement width. */
+    const bool strictCommit;
+
     /** Number of memory instructions that can be committed per cycle */
     unsigned int memoryCommitLimit;
 
@@ -113,6 +116,18 @@ class Execute : public Named
     /** Allow mem refs to leave their FUs before reaching the head
      *  of the in flight insts queue if their dependencies are met */
     bool allowEarlyMemIssue;
+
+    /** Overlap scalar address generation with a preceding result. */
+    const bool forwardToAG;
+
+    /** Redirect from a conditional branch in the LSU dependency entry. */
+    BranchData pendingRedirect;
+
+    /** A late branch occupies the BJU for one further dispatch slot. */
+    bool branchUnitBusy = false;
+
+    /** A retired result can still be holding dispatch on the scoreboard. */
+    Cycles forwardingUntil{0};
 
     /** The FU index of the non-existent costless FU for instructions
      *  which pass the MinorDynInst::isNoCostInst test */
@@ -244,14 +259,11 @@ class Execute : public Named
      *  memory access to the LSQ.
      *  Returns true if the instruction was executed rather than stalled
      *  because of a lack of LSQ resources and false otherwise.
-     *  branch is set to any branch raised by the instruction.
-     *  failed_predicate is set to false if the instruction passed its
-     *  predicate and so will access memory or true if the instruction
-     *  *failed* its predicate and is now complete.
-     *  fault is set if any non-NoFault fault is raised.
-     *  Any faults raised are actually invoke-d by this function. */
-    bool executeMemRefInst(MinorDynInstPtr inst, BranchData &branch,
-        bool &failed_predicate, Fault &fault);
+     *  The caller handles faults at the normal commit point. */
+    bool executeMemRefInst(MinorDynInstPtr inst, Fault &fault);
+
+    /** Start a ready load on the issue edge. No speculative register reads. */
+    bool forwardLoad(MinorDynInstPtr inst, const FUPipeline &fu);
 
     /** Has an interrupt been raised */
     bool isInterrupted(ThreadID thread_id) const;

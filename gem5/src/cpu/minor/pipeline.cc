@@ -58,6 +58,7 @@ Pipeline::Pipeline(MinorCPU &cpu_, const BaseMinorCPUParams &params) :
     Ticked(cpu_, &(cpu_.BaseCPU::baseStats.numCycles)),
     cpu(cpu_),
     allow_idling(params.enableIdling),
+    decodeWithFetch2(params.fetch2ToDecodeForwardDelay == Cycles(0)),
     f1ToF2(cpu.name() + ".f1ToF2", "lines",
         params.fetch1ToFetch2ForwardDelay),
     f2ToF1(cpu.name() + ".f2ToF1", "prediction",
@@ -76,7 +77,8 @@ Pipeline::Pipeline(MinorCPU &cpu_, const BaseMinorCPUParams &params) :
         f1ToF2.output(), eToF1.output(), f2ToF1.input(), f2ToD.input(),
         decode.inputBuffer),
     fetch1(cpu.name() + ".fetch1", cpu, params,
-        eToF1.output(), f1ToF2.input(), f2ToF1.output(), fetch2.inputBuffer),
+        eToF1.output(), f1ToF2.input(), f2ToF1.output(), fetch2.inputBuffer,
+        fetch2.targetBuffer),
     activityRecorder(cpu.name() + ".activity", Num_StageId,
         /* The max depth of inter-stage FIFOs */
         std::max(params.fetch1ToFetch2ForwardDelay,
@@ -90,20 +92,11 @@ Pipeline::Pipeline(MinorCPU &cpu_, const BaseMinorCPUParams &params) :
             cpu.name(), params.fetch1ToFetch2ForwardDelay);
     }
 
-    if (params.fetch2ToDecodeForwardDelay < 1) {
-        fatal("%s: fetch2ToDecodeForwardDelay must be >= 1 (%d)\n",
-            cpu.name(), params.fetch2ToDecodeForwardDelay);
-    }
-
     if (params.decodeToExecuteForwardDelay < 1) {
         fatal("%s: decodeToExecuteForwardDelay must be >= 1 (%d)\n",
             cpu.name(), params.decodeToExecuteForwardDelay);
     }
 
-    if (params.executeBranchDelay < 1) {
-        fatal("%s: executeBranchDelay must be >= 1\n",
-            cpu.name(), params.executeBranchDelay);
-    }
 }
 
 void
@@ -130,9 +123,18 @@ Pipeline::evaluate()
     /* Note that it's important to evaluate the stages in order to allow
      *  'immediate', 0-time-offset TimeBuffer activity to be visible from
      *  later stages to earlier ones in the same cycle */
+    // Both fetch stages can see a zero-delay redirect from Execute.
+    // With a shared decode stage, reserve the Decode input before it
+    // consumes the new Fetch2 output. A full buffer still backpressures
+    // Fetch2, and each stage evaluates exactly once.
     execute.evaluate();
-    decode.evaluate();
-    fetch2.evaluate();
+    if (decodeWithFetch2) {
+        fetch2.evaluate();
+        decode.evaluate();
+    } else {
+        decode.evaluate();
+        fetch2.evaluate();
+    }
     fetch1.evaluate();
 
     if (debug::MinorTrace)

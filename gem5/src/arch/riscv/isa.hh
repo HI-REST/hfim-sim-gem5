@@ -123,6 +123,13 @@ class ISA : public BaseISA
     bool alignmentCheckEnabled() const { return checkAlignment; }
 
     bool inUserMode() const override;
+    bool
+    floatingPointDisabled() const override
+    {
+        STATUS status = readMiscRegNoEffect(MISCREG_STATUS);
+        return status.fs == FPUStatus::OFF;
+    }
+
     void copyRegsFrom(ThreadContext *src) override;
 
     void serialize(CheckpointOut &cp) const override;

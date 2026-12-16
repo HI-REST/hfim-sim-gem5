@@ -231,8 +231,7 @@ class Latch
     Buffer buffer;
 
   public:
-    /** forward/backwardDelay specify the delay from input to output in each
-     *  direction.  These arguments *must* be >= 1 */
+    /** A zero delay requires evaluating the writer before the reader. */
     Latch(const std::string &name,
         const std::string &data_name,
         Cycles delay_ = Cycles(1),
@@ -500,6 +499,10 @@ class Queue : public Named, public Reservable
     ElemType &front() { return queue.front(); }
 
     const ElemType &front() const { return queue.front(); }
+
+    /** Inspect older in-flight instructions without modifying queue state. */
+    auto begin() const { return queue.cbegin(); }
+    auto end() const { return queue.cend(); }
 
     /** Pop the head item.  Like std::queue::pop */
     void pop() { queue.pop_front(); }

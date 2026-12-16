@@ -188,6 +188,12 @@ class MinorDynInst : public RefCounted
      *  the following instructions will have a newer predictionSeqNum */
     bool predictedTaken = false;
 
+    /** A conditional branch consumed a load through the late bypass. */
+    bool loadToBranch = false;
+
+    /** A blocking FU can retire before the result is forwarded. */
+    Cycles postCommitLat{0};
+
     /** Predicted branch target */
     std::unique_ptr<PCStateBase> predictedTarget;
 
@@ -198,6 +204,18 @@ class MinorDynInst : public RefCounted
 
     /** This instruction is in the LSQ, not a functional unit */
     bool inLSQ = false;
+
+    /** A scalar read sent directly from address generation to the LSQ. */
+    bool issuedAtAG = false;
+
+    /** The destination reservation is paired across retirement or squash.
+     *  An older writer must never release a younger writer's reservation. */
+    bool markedUnpredictable = false;
+
+    /** First edge on which an ordinary consumer can use a scalar load.
+     *  Set at successful LSU admission, including retries and split reads. */
+    Cycles loadForwardAt{0};
+    Cycles loadForwardDelay{0};
 
     /** Translation fault in case of a mem ref */
     Fault translationFault;

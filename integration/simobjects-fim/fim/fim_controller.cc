@@ -22,6 +22,7 @@
 #include "base/random.hh"
 #include "base/intmath.hh"
 #include "base/trace.hh"
+#include "cpu/minor/cpu.hh"
 #include "cpu/thread_context.hh"
 #include "arch/riscv/regs/int.hh"
 #include "arch/riscv/regs/float.hh"
@@ -486,8 +487,8 @@ FIMController::onInstCommitPC(const Addr &pc)
     if (exitAtPc != 0 && pc == exitAtPc && !exitAtPcDone) {
         exitAtPcDone = true;
         // Close the window here, inside the commit group: exitSimLoopNow
-        // only queues the exit, and MinorCPU (2-wide) may retire one
-        // more instruction first. No fault lands after this commit and
+        // only queues the exit, and a multi-issue CPU may retire
+        // another instruction first. No fault lands after this commit and
         // the state is captured now, so a later commit cannot change it.
         windowClosed = true;
         dumpStateOnce();
@@ -1879,9 +1880,14 @@ FIMController::dumpState() const
                 // it and the memory overwrites the bytes), which hides an
                 // upset in that line. A load reads the line: take the
                 // bytes of every valid L1D line the variable spans.
-                if (observeCache) {
+                if (observeCache)
                     readThroughCache(observeCache, addr, buf.data(), size);
-                }
+                // A committed store can still be waiting for either
+                // a cache or uncached memory. Overlay the observed
+                // thread's pending bytes without advancing the clock.
+                if (const auto *minor = dynamic_cast<const MinorCPU *>(cpu))
+                    minor->forwardBufferedStores(tc->threadId(), addr,
+                        buf.data(), size);
             } else {
                 SETranslatingPortProxy virt_mem(
                     tc, SETranslatingPortProxy::Always);

@@ -73,6 +73,7 @@ Fetch2::Fetch2(const std::string &name,
     outputWidth(params.decodeInputWidth),
     processMoreThanOneInput(params.fetch2CycleInput),
     branchPredictor(*params.branchPred),
+    targetBuffer(params.fetch1C906BTB),
     fetchInfo(params.numThreads),
     threadPriority(0), stats(&cpu_)
 {
@@ -187,8 +188,9 @@ Fetch2::updateBranchPrediction(const BranchData &branch)
     }
 }
 
-void
-Fetch2::predictBranch(MinorDynInstPtr inst, BranchData &branch)
+bool
+Fetch2::predictBranch(MinorDynInstPtr inst, BranchData &branch,
+                      const ForwardLineData &line)
 {
     Fetch2ThreadInfo &thread = fetchInfo[inst->id.threadId];
 
@@ -215,6 +217,21 @@ Fetch2::predictBranch(MinorDynInstPtr inst, BranchData &branch)
 
     /* If we predict taken, set branch and update sequence numbers */
     if (inst->predictedTaken) {
+        const Addr target = inst->predictedTarget->instAddr();
+        if (line.earlyTarget != MaxAddr && line.earlyTarget == target) {
+            DPRINTF(Fetch, "Confirmed early target %#x for %s\n",
+                    target, *inst);
+            return true;
+        }
+        // The hardware indexes the fetch word that completes the branch.
+        // An unaligned 32-bit instruction trains its second word. The
+        // empty decode queue approximates ibuf_pred_hungry.
+        if (line.earlyTarget != MaxAddr) {
+            targetBuffer.invalidate(line.lineBaseAddr);
+        } else if (targetBuffer.enabled && inst->staticInst->isDirectCtrl() &&
+                   nextStageReserve[inst->id.threadId].empty()) {
+            targetBuffer.record(line.lineBaseAddr, target);
+        }
         /* Update the predictionSeqNum and remember the streamSeqNum that it
          *  was associated with */
         thread.expectedStreamSeqNum = inst->id.streamSeqNum;
@@ -233,6 +250,7 @@ Fetch2::predictBranch(MinorDynInstPtr inst, BranchData &branch)
             " new predictionSeqNum: %d\n",
             *inst, *inst->predictedTarget, thread.predictionSeqNum);
     }
+    return false;
 }
 
 void
@@ -343,6 +361,7 @@ Fetch2::evaluate()
             /* The generated instruction.  Leave as NULL if no instruction
              *  is to be packed into the output */
             MinorDynInstPtr dyn_inst = NULL;
+            bool confirmed = false;
 
             if (discard_line) {
                 /* Rest of line was from an older prediction in the same
@@ -453,7 +472,7 @@ Fetch2::evaluate()
 
                     /* Predict any branches and issue a branch if
                      *  necessary */
-                    predictBranch(dyn_inst, prediction);
+                    confirmed = predictBranch(dyn_inst, prediction, *line_in);
                 } else {
                     DPRINTF(Fetch, "Inst not ready yet\n");
                 }
@@ -494,8 +513,30 @@ Fetch2::evaluate()
              *  we change stream */
             fetch_info.lastStreamSeqNum = line_in->id.streamSeqNum;
 
+            if (!discard_line && !line_in->isFault() && !confirmed &&
+                prediction.isBubble() && line_in->earlyTarget != MaxAddr &&
+                fetch_info.inputIndex == line_in->lineWidth) {
+                // The early word prediction was wrong, including an alias
+                // to a non-branch. Discard its fetches and restart at the
+                // next architectural PC. A partial instruction is refetched.
+                targetBuffer.invalidate(line_in->lineBaseAddr);
+                fetch_info.expectedStreamSeqNum = line_in->id.streamSeqNum;
+                prediction = BranchData(BranchData::BranchPrediction, tid,
+                    line_in->id.streamSeqNum, ++fetch_info.predictionSeqNum,
+                    *fetch_info.pc, dyn_inst ? dyn_inst : MinorDynInst::bubble());
+                DPRINTF(Fetch, "Rejected early target for word %#x\n",
+                        line_in->lineBaseAddr);
+            }
+
             /* Asked to discard line or there was a branch or fault */
-            if (!prediction.isBubble() || /* The remains of a
+            if (confirmed) {
+                // There may already be a real target word in the queue.
+                // Only discard the tail of the branch's word.
+                set(fetch_info.pc, dyn_inst->predictedTarget);
+                decoder->reset();
+                popInput(tid);
+                line_in = nullptr;
+            } else if (!prediction.isBubble() || /* The remains of a
                     line with a prediction in it */
                 line_in->isFault() /* A line which is just a fault */)
             {

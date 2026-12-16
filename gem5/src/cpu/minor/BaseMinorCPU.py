@@ -91,6 +91,10 @@ class MinorFUTiming(SimObject):
     extraCommitLatExpr = Param.TimingExpr(
         NULL, "extra cycles as a run-time evaluated expression"
     )
+    postCommitLat = Param.Cycles(
+        0, "For a blocking execution unit, delay forwarding this many "
+        "cycles after commit, including after a variable execution delay"
+    )
     extraAssumedLat = Param.Cycles(
         0,
         "extra cycles to add to scoreboard"
@@ -313,6 +317,9 @@ class BaseMinorCPU(BaseCPU):
         return True
 
     threadPolicy = Param.ThreadPolicy("RoundRobin", "Thread scheduling policy")
+    fetch1C906BTB = Param.Bool(
+        False, "Steer word fetches with the OpenC906 16-entry target buffer"
+    )
     fetch1FetchLimit = Param.Unsigned(
         1, "Number of line fetches allowable in flight at once"
     )
@@ -339,7 +346,7 @@ class BaseMinorCPU(BaseCPU):
         2, "Size of input buffer to Fetch2 in cycles-worth of insts."
     )
     fetch2ToDecodeForwardDelay = Param.Cycles(
-        1, "Forward cycle delay from Fetch2 to Decode (1 means next cycle)"
+        1, "Fetch2 to Decode delay (0 combines them, 1 means next cycle)"
     )
     fetch2CycleInput = Param.Bool(
         True,
@@ -381,6 +388,9 @@ class BaseMinorCPU(BaseCPU):
     executeCommitLimit = Param.Unsigned(
         2, "Number of committable instructions in Execute each cycle"
     )
+    executeStrictCommit = Param.Bool(
+        False, "Count even instructions without an FU against the commit limit"
+    )
     executeMemoryCommitLimit = Param.Unsigned(
         1, "Number of committable memory references in Execute each cycle"
     )
@@ -410,7 +420,7 @@ class BaseMinorCPU(BaseCPU):
     executeBranchDelay = Param.Cycles(
         1,
         "Delay from Execute deciding to branch and Fetch1 reacting"
-        " (1 means next cycle)",
+        " (0 means the same cycle, 1 means next cycle)",
     )
 
     executeFuncUnits = Param.MinorFUPool(
@@ -428,6 +438,10 @@ class BaseMinorCPU(BaseCPU):
         True,
         "Allow mem refs to be issued to the LSQ before reaching the head of"
         " the in flight insts queue",
+    )
+    executeForwardToAG = Param.Bool(
+        False, "Forward scalar addresses at issue and interlock load users "
+        "with the OpenC906 branch and store data bypasses"
     )
 
     enableIdling = Param.Bool(

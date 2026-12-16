@@ -49,6 +49,7 @@
 
 #include "base/named.hh"
 #include "cpu/minor/buffers.hh"
+#include "cpu/minor/c906_btb.hh"
 #include "cpu/minor/cpu.hh"
 #include "cpu/minor/pipe_data.hh"
 #include "cpu/pred/bpred_unit.hh"
@@ -97,6 +98,7 @@ class Fetch2 : public Named
   public:
     /* Public so that Pipeline can pass it to Fetch1 */
     std::vector<InputBuffer<ForwardLineData>> inputBuffer;
+    C906BTB targetBuffer;
 
   protected:
     /** Data members after this line are cycle-to-cycle state */
@@ -190,8 +192,10 @@ class Fetch2 : public Named
 
     /** Predicts branches for the given instruction.  Updates the
      *  instruction's predicted... fields and also the branch which
-     *  carries the prediction to Fetch1 */
-    void predictBranch(MinorDynInstPtr inst, BranchData &branch);
+     *  carries the prediction to Fetch1. Return true when the target
+     *  was already fetched and no redirect is needed. */
+    bool predictBranch(MinorDynInstPtr inst, BranchData &branch,
+                       const ForwardLineData &line);
 
     /** Use the current threading policy to determine the next thread to
      *  fetch from. */

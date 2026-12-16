@@ -1,8 +1,17 @@
 # D1 single-run images: cache campaigns judged by the result in memory
 
-hfim-sim-gem5 23.5.0, with hfim (core) on branch `d1/single-run-cache`.
-This work was numbered 23.3.0 until main released 23.4.0 (`--fault-size`)
-first; the validation records below keep the image tags they ran with.
+The hfim-sim-gem5 23.6.0 candidate adds [opt-in C906 timing](#c906-timing-opt-in)
+to the D1 board. A [copyable HFIM example](../integration/examples/d1-c906/README.md)
+shows how to select the CPU, AXI port and DDR3 memory. Without those
+options the D1 keeps the 23.5.0 defaults of generic MinorCPU at 1 GHz,
+L1s on the memory bus and gem5's DDR3_1600_8x8. In a single run, MinorCPU, generic
+or C906, now also supplies committed stores still waiting in its store
+buffer when the result is read at `fim_exit`
+([Reading the result through the cache](#reading-the-result-through-the-cache)).
+Results can therefore differ from 23.5.0 even on the generic machine.
+Rebuild D1 goldens, collect fresh cache results and keep earlier D1
+results separate. The original single-run support shipped in 23.5.0. Its
+validation records retain their original development tags.
 
 ## What this is for
 
@@ -20,13 +29,207 @@ benchmark's own detection, `benchmark_detected`). The full-system D1 board
 images could not run on it: nothing stopped the run and nothing was
 compared.
 
-With 23.5.0 the D1 board runs them with the same verdicts as QEMU, so the
-same ELF (linked at the D1 DDR base, 0x40000000) can be faulted in the
-C906 L1D and L1I under the same `sampling:` stop rule as the QEMU zones.
+Since 23.5.0 the D1 board supports this run shape. Link the ELF at the
+D1 DDR base (0x40000000). Both L1 targets support the same `sampling:`
+stop rule as the QEMU zones. Check the complete fault-free result against
+an independent reference before trusting its use as a golden.
+
+## C906 timing (opt-in)
+
+### Selecting the machine
+
+`integration/configs/d1_board.py` selects the core, CPU clock, AXI port
+and memory independently. Each defaults to its 23.5.0 configuration.
+
+| Part | Option | Without it | Accepted | Nezha calibration |
+|---|---|---|---|---|
+| core | `--cpu-type=C906MinorCPU` | `MinorCPU`, `minor`, `minorcpu` and no `--cpu-type` build gem5's generic MinorCPU | `C906MinorCPU` in any case | `C906MinorCPU` |
+| CPU clock | `--cpu-clock` | 1GHz, for every CPU | a frequency, a period or ticks (`992t`) | `1008MHz` |
+| AXI port | `--axi-divider` | the L1s use the memory bus | 1 to 4, needs the L1s | `2` |
+| DDR3 | `--dram-bus-clock` | all four absent: DDR3_1600_8x8 in the 100MHz system clock domain | a clock no faster than the DDR clock | `396MHz` |
+| | `--dram-ranks` | | 1 or 2 | `2` |
+| | `--dram-device-width` | | 8 or 16 | `16` |
+| | `--dram-tck` | | 937ps to 2500ps, or the DDR clock | `1263ps` |
+
+`C906MinorCPU` selects the C906 pipeline, decoder and L1 timing only.
+It sets no clock, port or memory value. Its L1 timing applies to the
+L1I and L1D whatever sits below them: two L1I MSHRs and four write
+buffers, eight L1D MSHRs, zero L1D tag and data cycles and the L1D
+crossbar shared with the page walkers. The L1D line-fill interlock of
+the C906 is modelled only at 32kB, 4-way and 64-byte lines. Other
+geometries keep gem5's miss handling. The other CPUs and the SE and Ruby
+scripts do not read these settings.
+
+The D1 model fixes the AXI port at 128 bits (a gem5 crossbar 16 bytes
+wide that returns a bus error for unmapped addresses) and the DDR3
+interface at 16 bits. A rank is therefore one x16
+device or two x8 devices. The row buffer is the DDR3 page of the device,
+2 KiB for x16 and 1 KiB for x8. The memory bus and the controller share
+`--dram-bus-clock`. `--dram-tck` scales the cycle counts of gem5's
+DDR3-1600 model: tBURST is 4 tCK, tCL, tRCD and tRP are 11 tCK, tRTW and
+tCS are 2 tCK. The other DDR3_1600_8x8 timings keep their nanoseconds
+(tRAS, tWR, tRTP, tRRD, tXAW, tRFC, tREFI, tWTR and the power-down
+times), with 8 banks and 512 MiB devices. `--mem-size` stays the mapped
+extent. gem5 warns when it differs from the DRAM capacity, which is
+ranks x devices per rank x 512 MiB. The four `--dram-*` options describe
+one channel, so give all four or none.
+
+The builder checks the timing options before creating the system. An unknown CPU,
+an unreadable clock or time, a divider outside 1 to 4, a divider
+without the L1s, an incomplete set of `--dram-*` options, a rank count
+or device width the D1 cannot take, a tCK outside DDR3 or a memory bus
+faster than the DDR clock stops the script with status 1 and names the
+option. The accepted ranges describe the model. Board timing was
+measured only for the Nezha settings in the table.
+
+A run that selects `C906MinorCPU` prints one line on gem5's stdout
+(`gem5_stdout.log` under HFIM). It says either that the run is the
+calibrated Nezha D1 machine or which settings differ from it, such as
+the clock, an L1 geometry, `--no-prefetch`, `--no-caches`, the TLB
+entries, the RTC, the port or each DRAM value. A geometry that switches
+the line-fill interlock off is named too. A generic CPU with port or
+DRAM options prints what those options built. A machine 23.5.0 also
+built prints nothing. Values compare as gem5 reads them, so `1.008GHz`
+equals `1008MHz` and `792MHz` equals `1263ps` as a tCK.
+
+#### The calibrated Nezha machine in HFIM
+
+HFIM passes `cpu.model` as `--cpu-type` and `cpu.clock` as `--cpu-clock`.
+The [board file](../integration/examples/d1-c906/board.yaml) supplies both.
+
+```yaml
+cpu:
+  model: C906MinorCPU
+  clock: 1008MHz
+cache:
+  line_size: 64
+  l1i: {size: 32kB, assoc: 2}
+  l1d: {size: 32kB, assoc: 4}
+  l2: {enabled: false}
+memory:
+  size: 256MB
+```
+
+For a single-run image, include the [single-run settings](../integration/examples/d1-c906/campaigns/_timing-single-run.yaml)
+from your campaign. HFIM resolves the two example includes to the following settings.
+
+```yaml
+simulator_backend: gem5
+gem5_platform: d1
+gem5_args:
+  - --axi-divider=2
+  - --dram-bus-clock=396MHz
+  - --dram-ranks=2
+  - --dram-device-width=16
+  - --dram-tck=1263ps
+  - --stop-at-fim-exit
+```
+
+An included file fills a setting whole and never merges lists. A
+campaign that states its own `gem5_args` therefore replaces this list and
+must repeat the five board options. Without them the run prints that it
+is not the calibrated machine. The golden and every injection receive
+the same `gem5_args`, so they build the same machine.
+
+### How the C906 core is modelled
+
+C906MinorCPU configures gem5's MinorCPU for one instruction per cycle
+at decode, issue and commit. Fetch transfers an aligned four-byte word
+that can contain compressed instructions.
+
+L1I adds one tag and data cycle. On the L1D hit path, address generation
+and response queues already consume the interval up to the second CPU
+edge. The D-cache adds zero tag and data cycles and one response cycle
+on a miss. These are gem5 parameters. A dependent load still takes time.
+The branch predictor and memory controller approximate the hardware.
+
+A redirect with ready operands reaches fetch on the execution edge.
+A branch waiting for a just-loaded value can resolve one cycle later.
+An instruction that straddles two fetch words may require another fetch.
+The early target table predicts a word. The decoded branch still checks
+the prediction against its actual target and direction.
+
+A scalar load can start when its address is ready. Using the value in
+another address or in ordinary arithmetic waits for the load result.
+Independent reads can overlap. A cold machine-mode page lookup, a full
+queue or a shared L1D port can delay a request. The page timing model
+leaves address translation and access checks to the RISC-V MMU.
+Supervisor-mode page walks use gem5's regular translation path.
+
+The [OpenC906 decoder](https://github.com/XUANTIE-RV/openc906/blob/b0c06eb1f8b3bae663bd8b87eac89ff48e68a57f/C906_RTL_FACTORY/gen_rtl/idu/rtl/aq_idu_id_decd.v#L937-L954)
+rejects floating-point operations when `mstatus.FS` is off. MinorCPU
+reports the exception at execution. The C906MinorCPU memory pipeline
+keeps a following load behind that operation so a discarded read cannot
+fill L1D. With floating point enabled this dependency is absent.
+
+The C906MinorCPU decoder sets `c906_split_pairs`. As in the
+[OpenC906 decoder](https://github.com/XUANTIE-RV/openc906/blob/b0c06eb1f8b3bae663bd8b87eac89ff48e68a57f/C906_RTL_FACTORY/gen_rtl/idu/rtl/aq_idu_id_split.v#L150-L257),
+one XTheadMemPair instruction sends two scalar accesses through the
+load/store queue. The instruction counter advances once. A change to
+an instruction bit can make both destinations name the same register.
+In the RTL test the second value wins and execution continues. A first
+write to the address register can change the second address. The
+[extension specification](https://github.com/XUANTIE-RV/thead-extension-spec/blob/master/xtheadmempair/ldd.adoc)
+reserves these encodings. Their behavior on physical silicon remains
+unmeasured. MinorCPU, the other CPUs and the other RISC-V boards keep the
+original decoder, including its illegal-instruction response for
+overlapping load operands.
+
+Run `python3 integration/tests/d1_single_run/verify_c906_timing.py m5out/config.ini`
+to check that a run instantiated the calibrated Nezha machine. The
+[paired OpenC906 tests](../integration/tests/d1_single_run/timing/README.md)
+check redirect gaps, load dependencies, concurrent fills and retirement
+order. Compare whole programs separately against the board, using the
+same executable, timer boundaries and warm-up. These timing checks
+alone cannot determine the cache contents at each instruction or the
+probability of a wrong result.
+
+`integration/tests/d1_single_run/test_d1_board.py` checks the builder
+without gem5. It compares the machines it builds with machines recorded
+from the released 23.5.0 builder and from the builder of the fs23
+measurements, checks that each option group changes only its own part,
+checks every diagnostic and refused value, and with `HFIM_C906_PROBES`
+set replays the fs23 runs against their `config.ini`.
+
+To reproduce the test fixture, supply both archived builders. The script
+checks their recorded SHA-256 digests before loading either one.
+
+```sh
+tests=integration/tests/d1_single_run
+python3 "$tests/verify_d1_machines.py" /path/to/23.5.0/d1_board.py /path/to/fs23/d1_board.py |
+  cmp - "$tests/d1_board_machines.json"
+```
+
+### Replaying earlier runs
+
+The D1.1 study's fs23 runs and its private candidate packages used an
+earlier builder in which plain `MinorCPU` had the C906 timing, a 1008MHz
+default clock, the AXI port at CPU / 2 and the Nezha DDR3 channel. This
+builder reads the same command line as the generic MinorCPU on the
+23.5.0 memory side, at 1GHz when the line has no `--cpu-clock`. To
+rebuild the earlier machine:
+
+1. Replace `--cpu-type=MinorCPU` with `--cpu-type=C906MinorCPU`, or add
+   it when the line has no `--cpu-type`.
+2. Add `--cpu-clock=1008MHz` when the line has no `--cpu-clock`.
+3. Add `--axi-divider=2` unless the line has `--no-caches`.
+4. Add `--dram-bus-clock=396MHz --dram-ranks=2 --dram-device-width=16
+   --dram-tck=1263ps`.
+
+Through HFIM, set `cpu.model: C906MinorCPU` and `cpu.clock: 1008MHz` in
+the board file and pass the options in `gem5_args`, as above. With
+`HFIM_C906_PROBES` set, `test_d1_board.py` applies these steps to the
+command line of each fs23 probe. Every parameter the builder then sets
+equals the value in the `config.ini` gem5 wrote for that run, and the
+unchanged command line does not. The steps rebuild the machine. The
+results of a replay also depend on the simulator binary, the image and
+the inputs, so compare them before treating them as identical.
 
 ## Run shape
 
-Campaign settings (the campaign's `gem5_args`):
+This minimal example uses the generic D1 configuration. To keep the
+measured timing, replace its `gem5_args` block with
+`include: _timing-single-run.yaml` as described above.
 
 ```yaml
 gem5_args:
@@ -100,18 +303,25 @@ the bytes, so an upset in a clean resident line would read as the golden
 value. The dump therefore reads functionally first and then takes every
 byte the L1D holds in a valid line from the line itself
 (`FIMController.observe_cache`, set to the L1D by the D1 scripts). A
-board built with `--no-caches` has no L1D: memory holds every byte, and
-`observe_cache` keeps its default, no cache (`d1_run_args.arm_single_run`
-arms the stop the same way in both scripts). SE runs keep the translating
-proxy they had.
+board built with `--no-caches` reads memory directly. In both cases Minor
+also supplies the observed thread's committed writes still waiting in its
+store buffer. SE runs keep the translating proxy they had.
 
-The dump is taken at the first commit of `fim_exit`, inside the commit
-group: `exitSimLoopNow` only queues the exit, and the 2-wide MinorCPU can
-retire one more instruction before it ends the run. That commit latches
-the window shut: no fault lands after it, and a later commit cannot change
-what was read. A store that committed before `fim_exit` but still waits in
-MinorCPU's store buffer is not in the L1D yet and is not seen; the golden
-reads the same way, so this only hides a flip in such a store's data.
+The dump is taken at the first commit of `fim_exit`. That commit closes
+the window immediately. A later commit cannot change the captured bytes.
+This matters on wider CPU configurations because `exitSimLoopNow` only
+queues the exit.
+
+A retired store can still be in the store buffer or waiting for a
+write-allocate miss. Neither the cache nor memory may have its new
+bytes yet. On the D1 with or without L1 caches, the observer applies
+pending committed stores from the observed thread to the copy, oldest
+first. Each fragment covers only its enabled bytes. A completed write
+leaves the cache's current value authoritative. The observer never
+drains the queue, writes back a line or advances the simulation.
+The `pending` test checks a final store waiting for a retry at the
+exit instruction. Compare a fault-free dump to an independent result
+before using it as a golden.
 
 Consequences:
 
@@ -245,6 +455,22 @@ Each cache is its own campaign and stops on its own; `hfim sampling
 combine` reads each one's results as for a QEMU zone.
 
 ## Changes
+
+hfim-sim-gem5 23.6.0:
+
+- `d1_board.py`: `--cpu-type=C906MinorCPU` selects the C906 pipeline,
+  decoder and L1 timing. `MinorCPU`, its aliases and no `--cpu-type`
+  keep gem5's generic MinorCPU. `--cpu-clock` defaults to 1GHz for
+  every CPU.
+- `d1_board.py`: `--axi-divider` adds the C906's 128-bit AXI port, and
+  `--dram-bus-clock`, `--dram-ranks`, `--dram-device-width` and
+  `--dram-tck` model a DDR3 channel on the D1's 16-bit interface. Without
+  them the memory side is that of 23.5.0. Values are checked before gem5
+  builds anything.
+- A `C906MinorCPU` run prints whether it is the calibrated Nezha D1
+  machine, and otherwise which settings differ.
+- At `fim_exit`, MinorCPU supplies committed stores still waiting in its
+  store buffer to the observed variables, with or without L1 caches.
 
 hfim-sim-gem5 23.5.0:
 
@@ -413,9 +639,13 @@ outcome changed:
   `total_instructions`) counts committed instructions from the start of the
   run, from reset here. A timeout on gem5 and on QEMU are the same class,
   not the same instant: QEMU cuts by its icount, gem5 by commits.
-- MinorCPU runs with its defaults (2-wide, early memory issue); the C906
-  is single-issue in order. Architectural outcomes do not depend on it,
-  but the cache contents at an instant do (miss order, replacement).
+- The C906MinorCPU profile is single-issue and in order. Its direction
+  predictor, prefetch traffic, completion of cold loads and external
+  memory timing remain approximations. A cold load can retire on the
+  C906 with a fill outstanding. Minor waits for the response to retire it.
+- The board timing was compared only on the calibrated Nezha machine.
+  Another clock, AXI divider or DDR3 setting runs the same core model,
+  but its whole-program timing has no board measurement.
 - MinorCPU timing and the L1 geometry decide which lines are resident and
   dirty at an instant; QEMU has no cache, so the cache campaigns have no
   QEMU counterpart to agree with. What must agree is the no-fault golden:

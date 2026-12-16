@@ -58,6 +58,7 @@ namespace gem5
 CoherentXBar::CoherentXBar(const CoherentXBarParams &p)
     : BaseXBar(p), system(p.system), snoopFilter(p.snoop_filter),
       snoopResponseLatency(p.snoop_response_latency),
+      responseFromArrival(p.response_from_arrival),
       maxOutstandingSnoopCheck(p.max_outstanding_snoops),
       maxRoutingTableSizeCheck(p.max_routing_table_size),
       pointOfCoherency(p.point_of_coherency),
@@ -68,6 +69,11 @@ CoherentXBar::CoherentXBar(const CoherentXBarParams &p)
       ADD_STAT(snoopFanout, statistics::units::Count::get(),
                "Request fanout histogram")
 {
+    fatal_if(responseFromArrival && (headerLatency != Cycles(0) ||
+             responseLatency != Cycles(0)),
+             "%s: response_from_arrival requires zero header and "
+             "response latency", name());
+
     // create the ports based on the size of the memory-side port and
     // CPU-side port vector ports, and the presence of the default port,
     // the ports are enumerated starting from zero
@@ -478,8 +484,14 @@ CoherentXBar::recvTimingResp(PacketPtr pkt, PortID mem_side_port_id)
     // set the packet header and payload delay
     calcPacketTiming(pkt, xbar_delay);
 
-    // determine how long to be crossbar layer is busy
-    Tick packetFinishTime = clockEdge(headerLatency) + pkt->payloadDelay;
+    // A local arbiter can transfer a response while it aligns to the
+    // consumer clock. Occupy the layer for the full payload duration
+    // from arrival in that case. Rounding the start up to another edge
+    // would prevent consecutive cache hits at the same clock frequency.
+    // Keep the receiver's header delay and downstream backpressure.
+    const Tick start = responseFromArrival && pkt->payloadDelay ?
+        curTick() : clockEdge(headerLatency);
+    const Tick packetFinishTime = start + pkt->payloadDelay;
 
     if (snoopFilter && !system->bypassCaches()) {
         // let the snoop filter inspect the response and update its state

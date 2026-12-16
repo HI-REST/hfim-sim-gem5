@@ -214,6 +214,9 @@ class LSQ : public Named
         /** Was no memory access attempted for this request? */
         bool skippedMemAccess() { return skipped; }
 
+        /** Copy bytes of an outstanding write into a physical read. */
+        virtual void forwardStore(Addr addr, uint8_t *dst, size_t size) const;
+
         /** Set this request as having been skipped before a memory
          *  transfer was attempt */
         void setSkipped() { skipped = true; }
@@ -428,6 +431,8 @@ class LSQ : public Named
             uint64_t *res_ = NULL);
 
         ~SplitDataRequest();
+
+        void forwardStore(Addr addr, uint8_t *dst, size_t size) const override;
 
       public:
         /** Make all the Requests for this transfer's fragments so that those
@@ -668,6 +673,9 @@ class LSQ : public Named
      *  issuing an isMemRef instruction */
     bool canRequest() { return requests.unreservedRemainingSpace() != 0; }
 
+    /** A scalar AG must finish a translation before taking the next one. */
+    bool translating() const { return numAccessesInDTLB != 0; }
+
     /** Returns a response if it's at the head of the transfers queue and
      *  it's either complete or can be sent on to the store buffer.  After
      *  calling, the request still remains on the transfer queue until
@@ -682,6 +690,10 @@ class LSQ : public Named
 
     /** A store has been committed, please move it to the store buffer */
     void sendStoreToStoreBuffer(LSQRequestPtr request);
+
+    /** Forward only retired stores that have not reached the cache. */
+    void forwardBufferedStores(ThreadID tid, Addr addr, uint8_t *dst,
+                               size_t size) const;
 
     /** Are there any accesses other than normal cached loads in the
      *  memory system or having received responses which need to be

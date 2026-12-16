@@ -129,6 +129,10 @@ class MinorCPU : public BaseCPU
 
     ~MinorCPU();
 
+    /** Complete a physical memory observation with retired stores. */
+    void forwardBufferedStores(ThreadID tid, Addr addr, uint8_t *dst,
+                               size_t size) const;
+
   public:
     /** Starting, waking and initialisation */
     void init() override;

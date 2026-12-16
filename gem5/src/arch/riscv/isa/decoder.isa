@@ -739,16 +739,16 @@ decode QUADRANT default Unknown::unknown() {
                 }
                 0x1c: TheadLoadPair::th_lwd({{
                     Rd_sd = (int32_t)Mem_tuw[0]; Rd2_sd = (int32_t)Mem_tuw[1];
-                }}, 3);
+                }}, 3, {{ Rd_sd = Mem_sw; }}, {{ Rd2_sd = Mem_sw; }});
                 0x1e: decode RVTYPE {
                     0x1: TheadLoadPair::th_lwud({{
                         Rd = Mem_tuw[0]; Rd2 = Mem_tuw[1];
-                    }}, 3);
+                    }}, 3, {{ Rd = Mem_uw; }}, {{ Rd2 = Mem_uw; }});
                 }
                 0x1f: decode RVTYPE {
                     0x1: TheadLoadPair::th_ldd({{
                         Rd = Mem_tud[0]; Rd2 = Mem_tud[1];
-                    }}, 4);
+                    }}, 4, {{ Rd = Mem_ud; }}, {{ Rd2 = Mem_ud; }});
                 }
             }
             0x5: decode THFUNCT5 {
@@ -810,11 +810,11 @@ decode QUADRANT default Unknown::unknown() {
                 }
                 0x1c: TheadStorePair::th_swd({{
                     Mem_tuw[0] = Rd_uw; Mem_tuw[1] = Rs2_uw;
-                }}, 3);
+                }}, 3, {{ Mem_uw = Rd_uw; }}, {{ Mem_uw = Rs2_uw; }});
                 0x1f: decode RVTYPE {
                     0x1: TheadStorePair::th_sdd({{
                         Mem_tud[0] = Rd; Mem_tud[1] = Rs2;
-                    }}, 4);
+                    }}, 4, {{ Mem_ud = Rd; }}, {{ Mem_ud = Rs2; }});
                 }
             }
         }

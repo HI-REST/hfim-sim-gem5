@@ -8,7 +8,7 @@
 // The XuanTie C906 implements them, and the Xuantie newlib memcmp/memcpy
 // use them, so a C906 image built with -march=..._xtheadc runs them.
 //
-// Semantics follow the spec's Sail and QEMU's trans_xthead.c.inc:
+// By default the semantics follow the spec's Sail and QEMU's trans_xthead.c.inc:
 //  * the reserved encodings (rd == rs1 for the increment forms; any two of
 //    rd1, rd2, rs1 equal for the pair loads) raise an illegal instruction,
 //    as QEMU does;
@@ -118,24 +118,99 @@ def format TheadStoreIdx(memacc_code, zext_index, mem_flags=[],
             inst_flags)
 }};
 
+// OpenC906 aq_idu_id_split.v, lsd_split_type and lsd_inst1_sel.
+// The ID stage emits two scalar operations even when the two destination
+// fields alias. Keep one architectural PC and one RetiredInsts event.
+output header {{
+    class C906Pair : public RiscvMacroInst
+    {
+      public:
+        C906Pair(const char *name, ExtMachInst inst,
+                 StaticInstPtr first, StaticInstPtr second)
+            : RiscvMacroInst(name, inst, No_OpClass)
+        {
+            first->setFlag(IsMemPairPart);
+            second->setFlag(IsMemPairPart);
+            first->setFlag(IsFirstMicroop);
+            first->setFlag(IsDelayedCommit);
+            second->setFlag(IsLastMicroop);
+            microops = {first, second};
+        }
+
+      protected:
+        std::string
+        generateDisassembly(Addr, const loader::SymbolTable *) const override
+        {
+            std::stringstream ss;
+            ss << mnemonic << " x" << bits(machInst, 11, 7)
+               << ", x" << bits(machInst, 24, 20)
+               << ", (x" << bits(machInst, 19, 15) << "), "
+               << bits(machInst, 26, 25) << ", "
+               << (bits(machInst, 27) ? 4 : 3);
+            return ss.str();
+        }
+    };
+
+    class C906PairPart : public RiscvMicroInst
+    {
+      protected:
+        using RiscvMicroInst::RiscvMicroInst;
+        Request::Flags memAccessFlags;
+        int64_t offset = 0;
+
+        std::string
+        generateDisassembly(Addr, const loader::SymbolTable *) const override
+        {
+            std::stringstream ss;
+            ss << mnemonic << " x"
+               << (isFirstMicroop() ? bits(machInst, 11, 7)
+                                    : bits(machInst, 24, 20))
+               << ", " << offset << "(x" << bits(machInst, 19, 15) << ")";
+            return ss.str();
+        }
+    };
+}};
+
+let {{
+def theadPair(name, Name, kind, shift, pair, first, second, mem_flags, flags):
+    offset = 'THIMM2 << %s' % shift
+    address = 'EA = rvZext(Rs1 + offset);'
+    guard = theadPairReserved if kind == 'load' else ''
+    h, c, d, e = theadMemBase(name, Name, kind, 'offset = %s;' % offset,
+        guard + address, pair, mem_flags, flags, tmpl_prefix='TheadPair')
+
+    for suffix, delta, code in [('First', 0, first),
+                                ('Second', 1 << (shift - 1), second)]:
+        decl, ctor, _, execute = LoadStoreBase(
+            name + '_' + suffix.lower(), Name + suffix,
+            'offset = (%s) + %d;' % (offset, delta), address, code,
+            mem_flags, flags, 'C906PairPart', exec_template_base=kind.title())
+        h += decl
+        c += ctor
+        e += execute
+    split = ('if (c906SplitPairs) {\n'
+             '    return new C906Pair("%s", machInst,\n'
+             '        new %sFirst(machInst), new %sSecond(machInst));\n'
+             '}\n') % (name, Name, Name)
+    return h, c, split + d, e
+}};
+
 // th.ldd/lwd/lwud: two values from rs1 + (zero_extend(imm2) << shift)
 // into rd1 (bits 11:7) and rd2 (bits 24:20).
-def format TheadLoadPair(memacc_code, shift, mem_flags=[], inst_flags=[]) {{
+def format TheadLoadPair(memacc_code, shift, first, second,
+        mem_flags=[], inst_flags=[]) {{
     (header_output, decoder_output, decode_block, exec_output) = \
-        theadMemBase(name, Name, 'load',
-            'offset = THIMM2 << %s;' % shift,
-            theadPairReserved + 'EA = rvZext(Rs1 + offset);',
-            memacc_code, mem_flags, inst_flags, tmpl_prefix='TheadPair')
+        theadPair(name, Name, 'load', shift, memacc_code, first, second,
+                  mem_flags, inst_flags)
 }};
 
 // th.sdd/swd: rd1 (bits 11:7) and rd2 (bits 24:20) to
 // rs1 + (zero_extend(imm2) << shift).
-def format TheadStorePair(memacc_code, shift, mem_flags=[], inst_flags=[]) {{
+def format TheadStorePair(memacc_code, shift, first, second,
+        mem_flags=[], inst_flags=[]) {{
     (header_output, decoder_output, decode_block, exec_output) = \
-        theadMemBase(name, Name, 'store',
-            'offset = THIMM2 << %s;' % shift,
-            'EA = rvZext(Rs1 + offset);',
-            memacc_code, mem_flags, inst_flags, tmpl_prefix='TheadPair')
+        theadPair(name, Name, 'store', shift, memacc_code, first, second,
+                  mem_flags, inst_flags)
 }};
 
 // The pair templates are the Load/Store templates of mem.isa with the

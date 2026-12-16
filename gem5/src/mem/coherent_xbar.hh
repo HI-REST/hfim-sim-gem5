@@ -287,6 +287,9 @@ class CoherentXBar : public BaseXBar
     /** Cycles of snoop response latency.*/
     const Cycles snoopResponseLatency;
 
+    /** A local data beat can overlap alignment to the receiver clock. */
+    const bool responseFromArrival;
+
     /** Maximum number of outstading snoops sanity check*/
     const unsigned int maxOutstandingSnoopCheck;
 

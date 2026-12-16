@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 HI-REST and the HFIM contributors
+# SPDX-License-Identifier: MIT
+#
+# Merge these settings into the board file named by hfim.yaml. Use the
+# campaign includes alongside it for the measured Nezha AXI and DDR values.
+#
+# HFIM passes cpu.model, cpu.clock, memory.size and cache geometry to gem5.
+# cpu.cores counts the simulated harts per run when budgeting workers.
+# The simulator's integration/configs/d1_board.py sets the C906 latencies,
+# MSHRs and write buffers.
+#
+# A campaign that states cpu_model, cpu_clock, memory_size or cache_config
+# overrides the value below for that campaign only, and `hfim run --explain`
+# names who chose each value.
+
+board:
+  name: Allwinner D1 (XuanTie C906), C906 timing
+
+cpu:
+  # On d1, C906MinorCPU selects C906 timing. MinorCPU keeps generic timing.
+  model: C906MinorCPU
+  cores: 1
+  # The firmware multiplies 24 MHz by 42.
+  clock: 1008MHz
+
+cache:
+  line_size: 64
+  l1i:
+    size: 32kB
+    assoc: 2
+  l1d:
+    size: 32kB
+    assoc: 4
+  l2:
+    enabled: false      # The D1 has no L2.
+
+memory:
+  size: 256MB

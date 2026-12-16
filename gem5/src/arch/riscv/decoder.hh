@@ -51,6 +51,7 @@ class Decoder : public InstDecoder
 {
   private:
     decode_cache::InstMap<ExtMachInst> instMap;
+    const bool c906SplitPairs;
     bool aligned;
     bool mid;
 
@@ -67,7 +68,8 @@ class Decoder : public InstDecoder
     StaticInstPtr decode(ExtMachInst mach_inst, Addr addr);
 
   public:
-    Decoder(const RiscvDecoderParams &p) : InstDecoder(p, &machInst)
+    Decoder(const RiscvDecoderParams &p)
+        : InstDecoder(p, &machInst), c906SplitPairs(p.c906_split_pairs)
     {
         reset();
     }

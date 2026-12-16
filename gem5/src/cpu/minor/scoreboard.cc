@@ -103,6 +103,7 @@ Scoreboard::markupInstDests(MinorDynInstPtr inst, Cycles retire_time,
     unsigned int num_dests = staticInst->numDestRegs();
 
     auto *isa = thread_context->getIsaPtr();
+    inst->markedUnpredictable = mark_unpredictable;
 
     /** Mark each destination register */
     for (unsigned int dest_index = 0; dest_index < num_dests;
@@ -116,6 +117,18 @@ Scoreboard::markupInstDests(MinorDynInstPtr inst, Cycles retire_time,
                 numUnpredictableResults[index]++;
 
             inst->flatDestRegIdx[dest_index] = reg;
+
+            if (index < writers.size() &&
+                (inst->loadForwardDelay != Cycles(0) ||
+                 inst->postCommitLat != Cycles(0))) {
+                // canInstIssue guaranteed an available slot. A pending
+                // request has no predicted completion date.
+                auto &pair = writers[index];
+                auto &slot = pair[pair[0].ready > pair[1].ready ? 1 : 0];
+                assert(slot.ready != Cycles(MaxTick));
+                slot = {staticInst->opClass(), inst->id.execSeqNum,
+                        Cycles(MaxTick)};
+            }
 
             numResults[index]++;
             returnCycle[index] = retire_time;
@@ -167,7 +180,8 @@ Scoreboard::execSeqNumToWaitFor(MinorDynInstPtr inst,
 }
 
 void
-Scoreboard::clearInstDests(MinorDynInstPtr inst, bool clear_unpredictable)
+Scoreboard::clearInstDests(MinorDynInstPtr inst, bool keep_load_timing,
+    Cycles forward_at)
 {
     if (inst->isFault())
         return;
@@ -183,13 +197,34 @@ Scoreboard::clearInstDests(MinorDynInstPtr inst, bool clear_unpredictable)
         Index index;
 
         if (findIndex(reg, index)) {
-            if (clear_unpredictable && numUnpredictableResults[index] != 0)
-                numUnpredictableResults[index] --;
+            if (inst->markedUnpredictable) {
+                assert(numUnpredictableResults[index] != 0);
+                --numUnpredictableResults[index];
+            }
 
             numResults[index] --;
 
+            if (index < writers.size()) {
+                for (auto &slot : writers[index]) {
+                    if (slot.ready == Cycles(MaxTick) &&
+                        slot.seq == inst->id.execSeqNum) {
+                        // EX2/EX3 first supply the forwarding network.
+                        // Writeback admits a different producer one
+                        // edge later. A squash has no writeback.
+                        const Cycles available = keep_load_timing ?
+                            inst->loadForwardAt : forward_at;
+                        slot.ready = available == Cycles(0) ?
+                            Cycles(0) : available + Cycles(1);
+                    }
+                }
+            }
+
             if (numResults[index] == 0) {
-                returnCycle[index] = Cycles(0);
+                // A response can arrive before EX2 forwarding. Clearing
+                // ownership must not also erase the load-use interlock.
+                completedLoad[index] = keep_load_timing;
+                returnCycle[index] = keep_load_timing ?
+                    inst->loadForwardAt : forward_at;
                 writingInst[index] = 0;
                 fuIndices[index] = invalidFUIndex;
             }
@@ -205,7 +240,7 @@ bool
 Scoreboard::canInstIssue(MinorDynInstPtr inst,
     const std::vector<Cycles> *src_reg_relative_latencies,
     const std::vector<bool> *cant_forward_from_fu_indices,
-    Cycles now, ThreadContext *thread_context)
+    Cycles now, ThreadContext *thread_context, bool *load_to_branch)
 {
     /* Always allow fault to be issued */
     if (inst->isFault())
@@ -233,6 +268,35 @@ Scoreboard::canInstIssue(MinorDynInstPtr inst,
 
     auto *isa = thread_context->getIsaPtr();
 
+    // aq_idu_id_ctrl.v, ctrl_dis_dst[01]_waw_except. The LSU and
+    // multiplier can each accept a second write to the same register.
+    // A different unit waits for writeback even with no source hazard.
+    if (!writers.empty()) {
+        for (int i = 0; i < staticInst->numDestRegs(); ++i) {
+            const auto reg = staticInst->destRegIdx(i).flatten(*isa);
+            if (reg.classValue() != IntRegClass)
+                continue;
+            // Reserve all operands before markupInstDests changes the
+            // table. A paired load can name the same register twice.
+            // The ISA checks a reserved encoding only at initiateAcc.
+            const auto &slots = writers[reg.index()];
+            unsigned required = 1;
+            for (int j = 0; j < i; ++j) {
+                if (staticInst->destRegIdx(j).flatten(*isa) == reg)
+                    ++required;
+            }
+            for (const auto &slot : slots) {
+                if (slot.ready <= now)
+                    continue;
+                if (slot.unit != staticInst->opClass())
+                    return false;
+                ++required;
+            }
+            if (required > slots.size())
+                return false;
+        }
+    }
+
     /* For each source register, find the latest result */
     unsigned int src_index = 0;
     while (src_index < num_srcs && /* More registers */
@@ -253,7 +317,22 @@ Scoreboard::canInstIssue(MinorDynInstPtr inst,
                     default_relative_latency :
                     (*src_reg_relative_latencies)[src_index]));
 
-            if (returnCycle[index] > (now + relative_latency) ||
+            // aq_idu_id_ctrl permits forwarding a completed load to
+            // a conditional branch or to the data input of a store.
+            // For scalar RISC-V stores operand 0 is the address base
+            // and operand 1 is the value, including compressed stores.
+            // Neither case may bypass an outstanding producer.
+            const bool load_ready = !numResults[index] && completedLoad[index] &&
+                returnCycle[index] > now && reg.classValue() == IntRegClass;
+            const bool branch_bypass = load_ready && staticInst->isCondCtrl();
+            const bool store_bypass = load_ready && src_index == 1 &&
+                num_srcs == 2 && staticInst->opClass() == MemWriteOp &&
+                staticInst->isStore() && !staticInst->isAtomic() &&
+                !staticInst->isMicroop() && !staticInst->isStoreConditional();
+            if (branch_bypass && load_to_branch)
+                *load_to_branch = true;
+            if ((!branch_bypass && !store_bypass &&
+                 returnCycle[index] > (now + relative_latency)) ||
                 numUnpredictableResults[index] != 0)
             {
                 ret = false;

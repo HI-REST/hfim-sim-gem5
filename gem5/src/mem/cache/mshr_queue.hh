@@ -104,6 +104,18 @@ class MSHRQueue : public Queue<MSHR>
      */
     void deallocate(MSHR *mshr) override;
 
+    /** Match the line index across all pending and in-service fills. */
+    bool
+    hasIndex(Addr addr, Addr mask) const
+    {
+        for (const auto *entry : allocatedList) {
+            if (!entry->isUncacheable() &&
+                ((entry->blkAddr ^ addr) & mask) == 0)
+                return true;
+        }
+        return false;
+    }
+
     /**
      * Moves the MSHR to the front of the pending list if it is not
      * in service.

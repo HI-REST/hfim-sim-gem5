@@ -309,6 +309,13 @@ MinorCPU::getDataPort()
     return pipeline->getDataPort();
 }
 
+void
+MinorCPU::forwardBufferedStores(ThreadID tid, Addr addr, uint8_t *dst,
+                                size_t size) const
+{
+    pipeline->getLSQ().forwardBufferedStores(tid, addr, dst, size);
+}
+
 Counter
 MinorCPU::totalInsts() const
 {

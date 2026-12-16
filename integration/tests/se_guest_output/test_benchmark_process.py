@@ -6,6 +6,7 @@ gem5 is replaced by a stand-in. Run with pytest from this directory."""
 
 import argparse
 import re
+import runpy
 import sys
 import types
 from pathlib import Path
@@ -74,3 +75,25 @@ def test_every_se_script_takes_the_option():
         assert "add_common_args(parser)" in source or "add_guest_output_arg(parser)" in source, script
     ruby = (CONFIGS / "fim_inject_ruby.py").read_text()
     assert "benchmark_process(args.cmd, args.guest_output)" in ruby
+
+
+@pytest.mark.parametrize("ruby", [False, True])
+def test_se_rejects_the_full_system_cpu_before_building(fim_system, ruby, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["gem5-se", "--cmd=bench.elf", "--cpu-type=C906MinorCPU"])
+    if ruby:
+        # The package's own parser declares the CPU choices. Leave out
+        # gem5's unrelated system and protocol options.
+        options = types.SimpleNamespace(addNoISAOptions=lambda p: None)
+        protocol = types.SimpleNamespace(define_options=lambda p: None)
+        monkeypatch.setitem(sys.modules, "common", types.SimpleNamespace(Options=options))
+        monkeypatch.setitem(sys.modules, "ruby", types.SimpleNamespace(Ruby=protocol))
+        parse = runpy.run_path(str(CONFIGS / "fim_inject_ruby.py"))["parse_args"]
+    else:
+        parser = argparse.ArgumentParser()
+        fim_system.add_common_args(parser)
+        parse = parser.parse_args
+    with pytest.raises(SystemExit) as exc:
+        parse()
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "--cpu-type" in error and "C906MinorCPU" in error
