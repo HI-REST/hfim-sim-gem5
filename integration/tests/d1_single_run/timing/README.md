@@ -27,6 +27,7 @@ and the 64-bit object named `result`.
 | `pair_base` | Check the effective addresses when either or both destinations coincide with the address register. |
 | `pair_lanes` | Exercise both store widths, all three load forms, sign and zero extension, both zero destinations and a cache line crossing. |
 | `pair_repeat` | Compare warm reads into distinct and repeated destinations across eleven repeats. |
+| `bus_error` | A read the bus answers with an error gives all ones and traps late. Seventeen cases log cause, saved PC, address and registers; the log of both machines must be the table in the program. A store that fails is dropped. |
 
 The [XTheadMemPair specification](https://github.com/XUANTIE-RV/thead-extension-spec/blob/master/xtheadmempair/ldd.adoc)
 reserves overlapping destinations. The D1 profile follows the measured
@@ -65,6 +66,13 @@ export CODE_BASE_PATH="$OPEN/C906_RTL_FACTORY"
 )
 ```
 
+`bus_error` needs a bus that answers with an error, which the error
+slave of smart_run does not do. Add `"$suite/timing/bus_error.v"` to the
+`iverilog` command for this program: it forces `SLVERR` on the read and
+write responses of that slave and prints the trap log. The table at
+`expect` in `bus_error.S` is that log; after a change to the program,
+take the table from the `LOG` lines of the new RTL run.
+
 ## Checking a server golden
 
 Use the server HFIM client to prepare the D1 golden for `$pair/gem.elf`
@@ -83,6 +91,8 @@ Set `M5OUT` to this golden's output directory.
 
 ```sh
 python3 "$suite/verify_c906_probe.py" "$case_name" "$M5OUT" "$pair"
+# bus_error has its own check and needs no trace output:
+python3 "$suite/verify_c906_bus_error.py" "$M5OUT" "$pair"
 c++ -std=c++17 -Wall -Wextra -Werror -pedantic -Igem5/src \
     "$suite/test_c906_btb.cc" -o "$out/check-btb"
 "$out/check-btb"
