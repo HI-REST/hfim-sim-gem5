@@ -328,6 +328,8 @@ LSQ::SingleDataRequest::retireResponse(PacketPtr packet_)
 {
     DPRINTFS(MinorMem, (&port), "Retiring packet\n");
     packet = packet_;
+    if (packet->isError() && errorAddr == MaxAddr)
+        errorAddr = packet->getAddr();
     packetInFlight = false;
     setState(Complete);
 }
@@ -642,11 +644,19 @@ LSQ::SplitDataRequest::retireResponse(PacketPtr response)
         /* Skip because we already knew the request had faulted or been
          *  skipped */
         DPRINTFS(MinorMem, (&port), "Skipping this fragment\n");
+    } else if (response->isError() && port.dropFailedStores &&
+               (state == StoreBufferIssuing ||
+                state == StoreBufferNeedsRetry)) {
+        // Each part of a line-crossing store is its own write. A core
+        // that ignores the write response still sends the other part.
+        DPRINTFS(MinorMem, (&port), "Dropping failed store fragment\n");
     } else if (response->isError()) {
         /* Mark up the error and leave to execute to handle it */
         DPRINTFS(MinorMem, (&port), "Fragment has an error, skipping\n");
         setSkipped();
         packet->copyError(response);
+        if (errorAddr == MaxAddr)
+            errorAddr = response->getAddr();
     } else {
         if (isLoad) {
             if (!data) {
@@ -1409,8 +1419,12 @@ LSQ::recvTimingResp(PacketPtr response)
         break;
       case LSQRequest::StoreBufferIssuing:
       case LSQRequest::StoreBufferNeedsRetry:
-        // A committed store failure cannot be reported to Execute.
-        if (preserveErrors && response->isError() &&
+        // A committed store failure cannot be reported to Execute. A core
+        // that ignores the write response drops the store and runs on.
+        if (dropFailedStores && response->isError()) {
+            DPRINTF(MinorMem, "Dropping failed buffered store: %s"
+                " addr: 0x%x\n", *request->inst, response->getAddr());
+        } else if (preserveErrors && response->isError() &&
             stopOnUnmodeledResponse) {
             warn("%s at tick %llu: unsupported store response %s for "
                  "inst %s, fragment address %#llx\n", name(), curTick(),
@@ -1419,7 +1433,7 @@ LSQ::recvTimingResp(PacketPtr response)
             stopForUnmodeledMemoryResponse(UnmodeledMemoryResponse::Store);
             return true;
         }
-        panic_if(preserveErrors && response->isError(),
+        panic_if(preserveErrors && response->isError() && !dropFailedStores,
                  "MinorCPU cannot retire a failed buffered store");
         request->retireResponse(response);
 
@@ -1522,12 +1536,14 @@ LSQ::LSQ(std::string name_, std::string dcache_port_name_,
     unsigned int requests_queue_size, unsigned int transfers_queue_size,
     unsigned int store_buffer_size,
     unsigned int store_buffer_cycle_store_limit, bool preserve_errors,
-    bool stop_on_unmodeled_response) :
+    bool stop_on_unmodeled_response, bool drop_failed_stores) :
     Named(name_),
     cpu(cpu_),
     execute(execute_),
-    preserveErrors(preserve_errors || stop_on_unmodeled_response),
+    preserveErrors(preserve_errors || stop_on_unmodeled_response ||
+                   drop_failed_stores),
     stopOnUnmodeledResponse(stop_on_unmodeled_response),
+    dropFailedStores(drop_failed_stores),
     dcachePort(dcache_port_name_, *this, cpu_),
     lastMemBarrier(cpu.numThreads, 0),
     state(MemoryRunning),
@@ -1775,6 +1791,7 @@ LSQ::pushRequest(MinorDynInstPtr inst, bool isLoad, uint8_t *data,
             [] (ThreadContext *tc, PacketPtr pkt) { return Cycles(1); });
     }
 
+    request->requestedAt = cpu.curCycle();
     requests.push(request);
     inst->inLSQ = true;
     request->startAddrTranslation();

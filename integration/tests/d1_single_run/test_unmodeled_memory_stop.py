@@ -41,6 +41,10 @@ def test_study_selects_terminal_response_handling(monkeypatch):
             on = model == "C906MinorCPU"
             assert system.cpu._params.get(
                 "executeStopOnUnmodeledMemoryResponse", False) is on
+            # The modelled bus error and the stop for what is left of
+            # it come with the same core.
+            assert system.cpu._params.get(
+                "executeC906BusError", False) is on
             for cache in (system.cpu.icache, system.cpu.dcache):
                 assert cache._params.get("stop_on_unmodeled_response",
                                          False) is on

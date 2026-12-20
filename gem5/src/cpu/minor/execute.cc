@@ -37,6 +37,7 @@
 
 #include "cpu/minor/execute.hh"
 
+#include <cstring>
 #include <functional>
 
 #include "cpu/minor/cpu.hh"
@@ -82,6 +83,7 @@ Execute::Execute(const std::string &name_,
     setTraceTimeOnIssue(params.executeSetTraceTimeOnIssue),
     allowEarlyMemIssue(params.executeAllowEarlyMemoryIssue),
     forwardToAG(params.executeForwardToAG),
+    c906BusError(params.executeC906BusError),
     noCostFUIndex(fuDescriptions.funcUnits.size() + 1),
     lsq(name_ + ".lsq", name_ + ".dcache_port",
         cpu_, *this,
@@ -92,7 +94,8 @@ Execute::Execute(const std::string &name_,
         params.executeLSQStoreBufferSize,
         params.executeLSQMaxStoreBufferStoresPerCycle,
         params.executeLSQPreserveErrors,
-        params.executeStopOnUnmodeledMemoryResponse),
+        params.executeStopOnUnmodeledMemoryResponse,
+        params.executeC906BusError),
     executeInfo(params.numThreads,
             ExecuteThreadInfo(params.executeCommitLimit)),
     interruptPriority(0),
@@ -367,7 +370,7 @@ Execute::handleMemResponse(MinorDynInstPtr inst,
             /* Don't assign to fault */
         } else {
             /* Take the fault raised during the TLB/memory access */
-            fault = inst->translationFault;
+            fault = faultToTake(thread_id, inst->translationFault);
 
             fault->invoke(thread, inst->staticInst);
         }
@@ -381,7 +384,21 @@ Execute::handleMemResponse(MinorDynInstPtr inst,
         DPRINTF(MinorMem, "Trying to commit error response: %s\n",
             *inst);
 
-        if (lsq.stopsOnUnmodeledResponse()) {
+        if (c906BusError && (is_load || is_atomic) && !is_prefetch) {
+            // aq_lsu_lfb gives the destination all ones in place of the
+            // read data (lfb_dc_data). aq_lsu_dc flags the access fault
+            // apart from the load, which the core has retired by then.
+            std::memset(packet->getPtr<uint8_t>(), 0xff, packet->getSize());
+            raiseBusFault(thread_id, inst, response);
+
+            fault = inst->staticInst->completeAcc(packet, &context,
+                inst->traceData);
+
+            if (fault != NoFault) {
+                fault = faultToTake(thread_id, fault);
+                fault->invoke(thread, inst->staticInst);
+            }
+        } else if (lsq.stopsOnUnmodeledResponse()) {
             warn("%s at tick %llu: unsupported memory response %s for "
                  "inst %s, request address %#llx\n", name(), curTick(),
                  packet->cmd.toString(), *inst, packet->getAddr());
@@ -389,8 +406,9 @@ Execute::handleMemResponse(MinorDynInstPtr inst,
                 is_store ? UnmodeledMemoryResponse::Store :
                            UnmodeledMemoryResponse::Data);
             return false;
+        } else {
+            fatal("Received error response packet for inst: %s\n", *inst);
         }
-        fatal("Received error response packet for inst: %s\n", *inst);
     } else if (is_store || is_load || is_prefetch || is_atomic) {
         assert(packet);
 
@@ -410,6 +428,7 @@ Execute::handleMemResponse(MinorDynInstPtr inst,
             /* Invoke fault created by instruction completion */
             DPRINTF(MinorMem, "Fault in memory completeAcc: %s\n",
                 fault->name());
+            fault = faultToTake(thread_id, fault);
             fault->invoke(thread, inst->staticInst);
         } else {
             /* Stores need to be pushed into the store buffer to finish
@@ -436,6 +455,154 @@ Execute::handleMemResponse(MinorDynInstPtr inst,
     return true;
 }
 
+void
+Execute::raiseBusFault(ThreadID thread_id, MinorDynInstPtr inst,
+    LSQ::LSQRequestPtr response)
+{
+    ExecuteThreadInfo &info = executeInfo[thread_id];
+    const Addr addr = response->errorAddr != MaxAddr ?
+        response->errorAddr : response->packet->getAddr();
+
+    // dc_async_ld_inst: a locked read (LR, AMO) reports the store cause.
+    const bool locked = inst->staticInst->isAtomic() ||
+        response->request->isLLSC();
+
+    ExecuteThreadInfo::BusFault pending;
+
+    pending.fault = cpu.getContext(thread_id)->getIsaPtr()->
+        newDataAccessFault(addr, locked);
+    fatal_if(pending.fault == NoFault,
+        "%s: the ISA supplies no data access fault", name());
+
+    for (unsigned i = 0; i < inst->staticInst->numDestRegs(); i++) {
+        const RegId &reg = inst->staticInst->destRegIdx(i);
+
+        if (reg.isRenameable())
+            pending.dests.push_back(reg);
+    }
+
+    // The core retired the read when it left EX1 and went on, at most
+    // one instruction a cycle, until the response came back.
+    const Cycles now = cpu.curCycle();
+
+    pending.lead = now > response->requestedAt ?
+        now - response->requestedAt : Cycles(1);
+    pending.own = true;
+    pending.ready = false;
+
+    DPRINTF(MinorMem, "Bus error at 0x%x for inst: %s, fault: %s,"
+        " lead: %d, pending before it: %d\n", addr, *inst,
+        pending.fault->name(), pending.lead, info.busFaults.size());
+
+    info.busFaults.push_back(pending);
+}
+
+Fault
+Execute::faultToTake(ThreadID thread_id, const Fault &fault)
+{
+    ExecuteThreadInfo &info = executeInfo[thread_id];
+
+    if (info.busFaults.empty())
+        return fault;
+
+    // aq_rtu_retire: with a pending bus error the trap takes its cause
+    // and address, at the PC of the instruction that faults by itself.
+    Fault bus_fault = info.busFaults.front().fault;
+
+    DPRINTF(MinorExecute, "Pending bus fault %s in place of %s\n",
+        bus_fault->name(), fault->name());
+
+    info.busFaults.pop_front();
+
+    if (!info.busFaults.empty()) {
+        // The response of the next one was behind this one on the bus.
+        // Its trap follows the first instruction of the handler.
+        info.busFaults.front().lead = Cycles(1);
+        info.busFaults.front().ready = false;
+    }
+
+    return bus_fault;
+}
+
+Fault
+Execute::stepBusFault(ThreadID thread_id, MinorDynInstPtr inst)
+{
+    auto &pending = executeInfo[thread_id].busFaults;
+
+    if (pending.empty())
+        return NoFault;
+
+    // An instruction that reads what a failed read wrote waits in the
+    // core until that response is back. One that flushes the pipeline
+    // when it retires (a CSR write, an xRET) waits for all of them
+    // (FLUSH_WAIT in aq_rtu_retire). The responses before the awaited
+    // one are back as well and nothing has retired between them: they
+    // share the one request of aq_lsu_dc, which keeps the first address.
+    const bool flushes = inst->staticInst->isSerializeAfter() ||
+        inst->staticInst->isSquashAfter();
+
+    for (size_t i = pending.size(); i-- > 0;) {
+        bool waits = flushes;
+
+        for (unsigned s = 0; s < inst->staticInst->numSrcRegs(); s++) {
+            const RegId &reg = inst->staticInst->srcRegIdx(s);
+
+            for (const RegId &dest : pending[i].dests)
+                waits = waits || dest == reg;
+        }
+
+        if (waits && !pending[i].own) {
+            pending.erase(pending.begin() + 1, pending.begin() + i + 1);
+            pending.front().ready = true;
+            break;
+        }
+    }
+
+    if (!inst->isLastOpInInst())
+        return NoFault;
+
+    /* The instruction of the oldest read is itself not one after it */
+    const bool later_inst = !pending.front().own;
+
+    for (auto &bus_fault : pending)
+        bus_fault.own = false;
+
+    if (!later_inst)
+        return NoFault;
+
+    ExecuteThreadInfo::BusFault &oldest = pending.front();
+
+    if (!oldest.ready) {
+        if (oldest.lead > Cycles(1))
+            --oldest.lead;
+        else
+            oldest.ready = true;
+    }
+
+    /* Trap now, the saved PC is the one after this instruction
+     *  (retire_trap_epc) */
+    return oldest.ready ? faultToTake(thread_id, NoFault) : NoFault;
+}
+
+void
+Execute::takeBusFaultBeforeDrain(ThreadID thread_id)
+{
+    // A checkpoint does not carry the pending fault. Enter the trap at
+    // this boundary; fetch restarts from the thread's PC.
+    Fault fault = faultToTake(thread_id, NoFault);
+
+    if (fault == NoFault)
+        return;
+
+    fault->invoke(cpu.getContext(thread_id));
+
+    auto &pending = executeInfo[thread_id].busFaults;
+
+    warn_if(!pending.empty(), "%s: %d more bus faults dropped at a drain",
+        name(), pending.size());
+    pending.clear();
+}
+
 bool
 Execute::isInterrupted(ThreadID thread_id) const
 {
@@ -454,6 +621,10 @@ Execute::takeInterrupt(ThreadID thread_id, BranchData &branch)
         /* The interrupt *must* set pcState */
         cpu.getInterruptController(thread_id)->updateIntrInfo();
         interrupt->invoke(cpu.getContext(thread_id));
+
+        // aq_rtu_retire acknowledges a pending bus error with the
+        // interrupt it gives way to (retire_async_trap_vld).
+        faultToTake(thread_id, NoFault);
 
         assert(!lsq.accessesInFlight());
 
@@ -1068,8 +1239,8 @@ Execute::commitInst(MinorDynInstPtr inst, bool early_memory_issue,
         DPRINTF(MinorExecute, "Fault inst reached Execute: %s\n",
             inst->fault->name());
 
-        fault = inst->fault;
-        inst->fault->invoke(thread, NULL);
+        fault = faultToTake(thread_id, inst->fault);
+        fault->invoke(thread, NULL);
 
         tryToBranch(inst, fault, branch);
     } else if (inst->staticInst->isMemRef()) {
@@ -1100,6 +1271,7 @@ Execute::commitInst(MinorDynInstPtr inst, bool early_memory_issue,
             } else {
                 DPRINTF(MinorExecute, "Fault in execute: %s\n",
                     fault->name());
+                fault = faultToTake(thread_id, fault);
                 fault->invoke(thread, NULL);
 
                 tryToBranch(inst, fault, branch);
@@ -1147,6 +1319,7 @@ Execute::commitInst(MinorDynInstPtr inst, bool early_memory_issue,
 
             DPRINTF(MinorExecute, "Fault in execute of inst: %s fault: %s\n",
                 *inst, fault->name());
+            fault = faultToTake(thread_id, fault);
             fault->invoke(thread, inst->staticInst);
         }
 
@@ -1579,6 +1752,24 @@ Execute::commit(ThreadID thread_id, bool only_commit_microops, bool discard,
             if (num_mem_refs_committed == memoryCommitLimit)
                 DPRINTF(MinorExecute, "Reached mem ref commit limit\n");
         }
+
+        /* A pending bus fault follows what retires. Once taken it ends
+         *  this commit like any fault. */
+        if (committed_inst && fault == NoFault && inst->isInst()) {
+            fault = stepBusFault(thread_id, inst);
+
+            if (fault != NoFault) {
+                ThreadContext *thread = cpu.getContext(thread_id);
+
+                fault->invoke(thread);
+
+                DPRINTF(MinorExecute, "Bus fault %s after inst: %s to"
+                    " PC: %s\n", fault->name(), *inst, thread->pcState());
+
+                updateBranchData(thread_id, BranchData::Interrupt,
+                    MinorDynInst::bubble(), thread->pcState(), branch);
+            }
+        }
     }
     return true;
 }
@@ -1642,8 +1833,10 @@ Execute::evaluate()
                     if (!commit(commit_tid, true, false, branch))
                         return;
 
-                    if (isInbetweenInsts(commit_tid))
+                    if (isInbetweenInsts(commit_tid)) {
+                        takeBusFaultBeforeDrain(commit_tid);
                         setDrainState(commit_tid, DrainHaltFetch);
+                    }
 
                     /* Discard any generated branch */
                     branch = BranchData::bubble();
@@ -2030,10 +2223,12 @@ Execute::drain()
              * or waiting on an unbufferable memory operation.
              * Otherwise we can go straight to DrainHaltFetch
              */
-            if (isInbetweenInsts(tid))
+            if (isInbetweenInsts(tid)) {
+                takeBusFaultBeforeDrain(tid);
                 setDrainState(tid, DrainHaltFetch);
-            else
+            } else {
                 setDrainState(tid, DrainCurrentInst);
+            }
         }
     }
     return (isDrained() ? 0 : 1);

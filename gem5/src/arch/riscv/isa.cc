@@ -273,6 +273,13 @@ ISA::newInstructionAccessFault(Addr vaddr) const
     return std::make_shared<AddressFault>(vaddr, INST_ACCESS);
 }
 
+Fault
+ISA::newDataAccessFault(Addr addr, bool locked) const
+{
+    return std::make_shared<AddressFault>(addr,
+        locked ? AMO_ACCESS : LOAD_ACCESS);
+}
+
 bool ISA::inUserMode() const
 {
     return miscRegFile[MISCREG_PRV] == PRV_U;

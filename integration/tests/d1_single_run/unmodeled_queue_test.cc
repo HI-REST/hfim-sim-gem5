@@ -31,6 +31,8 @@ namespace minor
 {
 
 constexpr int NoFault = 0;
+using Addr = uint64_t;
+constexpr Addr MaxAddr = ~Addr(0);
 #define DPRINTF(...) ((void)0)
 #define DPRINTFS(...) ((void)0)
 #define panic(...) throw std::logic_error("queue invariant failed")
@@ -58,6 +60,7 @@ struct Packet
     std::array<uint8_t, 4> bytes{};
 
     bool isError() const { return error; }
+    Addr getAddr() const { return req->addr; }
     bool needsResponse() const { return !response && !error; }
     void makeResponse() { response = true; }
     void copyError(const Packet *other) { error = other->error; }
@@ -91,6 +94,7 @@ struct LSQRequest
     Request *request;
     bool skipped = false;
     bool isLoad = true;
+    Addr errorAddr = MaxAddr;
 
     LSQRequest(Packet *p, Inst *i, Request *req)
         : packet(p), inst(i), request(req) {}
@@ -112,6 +116,7 @@ struct LSQ
     enum State { MemoryRunning, MemoryNeedsRetry };
     bool preserveErrors = true;
     bool stopOnUnmodeledResponse = true;
+    bool dropFailedStores = false;
     State state = MemoryRunning;
     unsigned numAccessesInMemorySystem = 0;
     unsigned sendAttempts = 0;
@@ -228,11 +233,13 @@ runQueueChecks()
         auto &lsq = op.lsq;
         lsq.requests.push_back(&op.request);
         op.receive(true);
+        assert(op.request.errorAddr == 64);
         lsq.tryToSendToTransfers(&op.request);
         assert(lsq.sendAttempts == 0);
         assert(lsq.requests.empty() && lsq.transfers.size() == 1);
         assert(!op.request.isComplete() && lsq.numAccessesInMemorySystem == 1);
         op.receive(false, 0x7d);
+        assert(op.request.errorAddr == 64);
         assert(op.request.isComplete() && op.packet.isError());
         assert(op.packet.bytes[1] == 0);
         assert(op.request.numRetiredFragments == 2);
@@ -273,6 +280,42 @@ runQueueChecks()
         assert(stopCode == 86 && stopCause ==
             "FIM_SIMULATOR_STOP_V1 unmodeled_store_response");
     }
+    stopCode = 0;
+    {
+        // A core that ignores the write response: both parts of a
+        // line-crossing store are written, whichever of them fails.
+        Operation op(2, 2, LSQRequest::StoreBufferIssuing);
+        auto &lsq = op.lsq;
+        lsq.dropFailedStores = true;
+        op.request.isLoad = false;
+        op.receive(true);
+        assert(!op.request.skipped && !op.request.isComplete());
+        assert(lsq.storeBuffer.removed == 0);
+        op.receive(false);
+        assert(op.request.isComplete() && !op.packet.isError());
+        assert(lsq.storeBuffer.removed == 1);
+        assert(lsq.numAccessesInMemorySystem == 0 && stopCode == 0);
+    }
+    {
+        // The second part has not been sent when the first one fails:
+        // the request stays in the buffer to send it.
+        Operation op(1, 2, LSQRequest::StoreBufferIssuing);
+        auto &lsq = op.lsq;
+        lsq.dropFailedStores = true;
+        op.request.isLoad = false;
+        op.receive(true);
+        assert(!op.request.skipped && !op.request.isComplete());
+        assert(!op.request.sentAllPackets() && lsq.storeBuffer.removed == 0);
+        assert(lsq.numAccessesInMemorySystem == 0 && stopCode == 0);
+    }
+    {
+        // A failed read keeps its error for Execute in the same mode.
+        Operation op(1, 1, LSQRequest::RequestIssuing);
+        op.lsq.dropFailedStores = true;
+        op.receive(true);
+        assert(op.request.isComplete() && op.packet.isError());
+        assert(op.request.errorAddr == 64 && stopCode == 0);
+    }
 }
 
 } // namespace minor
@@ -295,5 +338,5 @@ main()
     }
     std::cerr.rdbuf(old);
     std::cout << diagnostics.str();
-    std::cout << "Five LSQ cases and three terminal reasons passed\n";
+    std::cout << "Eight LSQ cases and three terminal reasons passed\n";
 }

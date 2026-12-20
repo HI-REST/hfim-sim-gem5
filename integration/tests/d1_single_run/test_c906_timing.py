@@ -10,6 +10,7 @@ import subprocess
 
 import pytest
 
+from verify_c906_bus_error import verify as verify_bus_error
 from verify_c906_probe import EXIT, verify
 
 
@@ -34,3 +35,11 @@ def test_real_probe(kind):
         pytest.skip("set HFIM_C906_PROBES to the paired server and RTL results")
     pair = Path(root) / kind
     verify(kind, pair / "m5out", pair / "rtl")
+
+
+def test_real_bus_error_probe():
+    root = os.environ.get("HFIM_C906_PROBES")
+    if not root:
+        pytest.skip("set HFIM_C906_PROBES to the paired server and RTL results")
+    pair = Path(root) / "bus_error"
+    verify_bus_error(pair / "m5out", pair / "rtl")
