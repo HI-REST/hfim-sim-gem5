@@ -11,6 +11,7 @@
 .option norelax
 .text
 .global _start, fim_init, fim_exit, test, start_timer, stop_timer, check
+.global spin
 
 .macro log reg
     /* The tag makes every write a change of mscratch for the observer. */
@@ -223,6 +224,7 @@ window:
     begin compare
     ld s1,0(s2)
 1:  addi s5,s5,1
+spin:
     j 1b
 
 compare:

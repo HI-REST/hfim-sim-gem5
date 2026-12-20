@@ -510,7 +510,7 @@ Execute::faultToTake(ThreadID thread_id, const Fault &fault)
     Fault bus_fault = info.busFaults.front().fault;
 
     DPRINTF(MinorExecute, "Pending bus fault %s in place of %s\n",
-        bus_fault->name(), fault->name());
+        bus_fault->name(), fault != NoFault ? fault->name() : "no fault");
 
     info.busFaults.pop_front();
 
