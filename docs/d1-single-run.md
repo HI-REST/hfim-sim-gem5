@@ -13,6 +13,13 @@ Rebuild D1 goldens, collect fresh cache results and keep earlier D1
 results separate. The original single-run support shipped in 23.5.0. Its
 validation records retain their original development tags.
 
+hfim-sim-gem5 23.7.0 changes what C906MinorCPU does with an access that
+nothing answers ([Verdicts](#verdicts)). A fetch raises the instruction
+access fault. A load, a store or an L1 fill stops gem5 with exit status
+86, which hfim 1.19.4 leaves out of the rates. Cache results on
+C906MinorCPU therefore differ from 23.6.0: measure both L1 targets afresh
+and keep earlier results separate.
+
 ## What this is for
 
 A single-run image runs the protected kernel once and prints nothing:
@@ -350,8 +357,9 @@ Consequences:
 | wall-clock timeout (`timeout: auto`) | timeout |
 | `--stop-after-lines` before fim_exit (printed `max_uart_lines`; the scripts refuse the two flags together) | timeout |
 | any other end before fim_exit (printed `abort (<cause>)`) | crash |
-| after the fault, MinorCPU `fatal: Received error response packet` or the cache assertion `!is_error` (an access nothing answers) | timeout |
-| any other gem5 abort (panic/fatal) | crash |
+| C906MinorCPU, exit status 86 and one `FIM_SIMULATOR_STOP_V1 unmodeled_data_response`, `unmodeled_store_response` or `unmodeled_cache_response` line (a load, store or L1 fill nothing answers) | infrastructure_failure (hfim 1.19.4) |
+| generic MinorCPU, `fatal: Received error response packet` or the cache assertion `!is_error` (an access nothing answers) | infrastructure_failure (hfim 1.19.4), timeout in an earlier core |
+| any other gem5 fatal, panic or failed assertion | infrastructure_failure (hfim 1.19.4), crash in an earlier core |
 | a timeout before the fault was written (no injection report) | infrastructure_failure |
 
 A run that does not end at `fim_exit` is never compared with the golden:
@@ -365,11 +373,23 @@ jumps to address 0, nothing answers there, the fetch faults again, and the
 core never commits another instruction, so the instruction budget alone
 would never end the run. QEMU's runs of the same images end such a trap as
 a timeout too (no crash rows in campaign-20261209-v1182), so the classes
-match. A load or store to an address nothing answers is the same access
-fault on the board, but MinorCPU ends gem5 with a fatal instead of taking
-the trap; the core (hfim, gem5_controller) counts that end as a timeout on
-a full-system platform, and only when the fault was already written. SE
-runs keep it a crash.
+match. Since 23.7.0 C906MinorCPU takes this trap for a fetch that nothing
+answers too. Before, it ran the bytes of the error reply as instructions,
+which are not memory contents, and the same run could end differently
+when repeated.
+
+A load or store to an address nothing answers is an access fault on the
+board. MinorCPU does not model it: the generic core ends gem5 with a
+fatal, and a store already in the store buffer was dropped. On
+C906MinorCPU, since 23.7.0, a load, a store or an L1 fill that gets an
+error response stops gem5 through an exit event. gem5 writes one line,
+`FIM_SIMULATOR_STOP_V1` and the reason, to stderr, dumps its stats and
+exits with status 86. hfim 1.19.4 records that row as
+`infrastructure_failure`, outside the outcome rates and the sampling
+count, because the guest outcome is not known. An earlier core counted
+MinorCPU's fatal as a timeout. Report the excluded share next to the
+rates: it is not random, since only a fault that sends an access astray
+can cause it. SE runs keep their own crash checks.
 
 The exit code is read after the first instruction of `fim_exit` commits.
 HFIM's `fim_exit` starts with `bnez a0` (it branches on the code), which
@@ -455,6 +475,18 @@ Each cache is its own campaign and stops on its own; `hfim sampling
 combine` reads each one's results as for a QEMU zone.
 
 ## Changes
+
+hfim-sim-gem5 23.7.0:
+
+- C906MinorCPU on the D1 board: an instruction fetch that gets an error
+  response raises the RISC-V instruction access fault
+  (`fetch1RaiseAccessFault`, off for every other CPU).
+- C906MinorCPU on the D1 board: a load, a store or an L1 fill that gets
+  an error response stops gem5 with exit status 86 and one
+  `FIM_SIMULATOR_STOP_V1` line on stderr, after the stats are written.
+  The reasons are `unmodeled_data_response`, `unmodeled_store_response`
+  and `unmodeled_cache_response`.
+- The generic MinorCPU, the other platforms and SE are unchanged.
 
 hfim-sim-gem5 23.6.0:
 
@@ -628,7 +660,32 @@ outcome changed:
 | DWR L1D | 18 masked, 2 detected |
 | DWR L1I | 16 latent_clean, 1 sdc, 1 detected, 2 timeout |
 
+## Validation of 23.7.0 (20 Dec 2026)
+
+Seeded prefixes of five earlier D1 cache campaigns on the calibrated
+Nezha machine (four L1I, one L1D, 1,300 draws) were run again with the
+23.7.0 build and the hfim change that reads status 86. Every fault list
+prefix and golden matched the 23.6.0 campaigns.
+
+- No run ended gem5 with a fatal, a panic or a failed assertion. The 73
+  draws that did so on 23.6.0 ended as 37 timeouts and 36 stops with
+  status 86.
+- 1,181 of the 1,198 draws that had reached `fim_exit` on 23.6.0 gave the
+  same outcome, exit code and injection report. The other 17 now stop as
+  `unmodeled_store_response`: on 23.6.0 their store to an address nothing
+  answers was dropped and the run went on.
+- Rows left out per campaign: 1.0 % on L1D, 3.5 % to 5.7 % on L1I.
+- Draws that had written 2.7 to 5.2 GB of bad-address warnings on 23.6.0
+  wrote under 2 MB and ended as the same timeout.
+- With an identical gem5 configuration, 4 of 12 draws that reached an
+  unanswered fetch on 23.6.0 ended differently from their first run. The
+  8 draws run twice on 23.7.0 gave the same result both times.
+
 ## Open points
+
+- C906MinorCPU does not model the access fault of a load or a store that
+  nothing answers. Those rows are left out, 3.5 % to 5.7 % of the L1I
+  draws validated above.
 
 - With `--checkpoint-symbol` at the window start (`fim_init`), the
   golden's `fim_init_icount` is 0 and the core draws the instant through

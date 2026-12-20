@@ -320,6 +320,9 @@ class BaseMinorCPU(BaseCPU):
     fetch1C906BTB = Param.Bool(
         False, "Steer word fetches with the OpenC906 16-entry target buffer"
     )
+    fetch1RaiseAccessFault = Param.Bool(
+        False, "Raise ISA access faults on full-system instruction fetch errors"
+    )
     fetch1FetchLimit = Param.Unsigned(
         1, "Number of line fetches allowable in flight at once"
     )
@@ -417,6 +420,13 @@ class BaseMinorCPU(BaseCPU):
         2, "Size of LSQ transfers queue (memory transaction queue)"
     )
     executeLSQStoreBufferSize = Param.Unsigned(5, "Size of LSQ store buffer")
+    executeStopOnUnmodeledMemoryResponse = Param.Bool(
+        False, "Stop simulation on data responses that cannot be modeled"
+    )
+    executeLSQPreserveErrors = Param.Bool(
+        False, "Preserve failed split requests during retry and stop on "
+        "failed buffered stores"
+    )
     executeBranchDelay = Param.Cycles(
         1,
         "Delay from Execute deciding to branch and Fetch1 reacting"

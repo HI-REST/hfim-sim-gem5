@@ -267,6 +267,12 @@ ISA::ISA(const Params &p) :
     clear();
 }
 
+Fault
+ISA::newInstructionAccessFault(Addr vaddr) const
+{
+    return std::make_shared<AddressFault>(vaddr, INST_ACCESS);
+}
+
 bool ISA::inUserMode() const
 {
     return miscRegFile[MISCREG_PRV] == PRV_U;

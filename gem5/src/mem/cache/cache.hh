@@ -72,6 +72,14 @@ class Cache : public BaseCache
      */
     const bool doFastWrites;
 
+    /** Allow an empty leaf to retire an unpromised fetch invalidation. */
+    const bool retireEmptyIfetchInvalidation;
+    const bool stopOnUnmodeledResponse;
+
+    bool canRetireEmptyIfetchInvalidation(
+            const MSHR &mshr, const Packet &response, const CacheBlk *blk,
+            const Packet &snoop) const;
+
     /**
      * Store the outstanding requests that we are expecting snoop
      * responses from so we can determine which snoop responses we
@@ -96,6 +104,7 @@ class Cache : public BaseCache
                              Tick request_time) override;
 
     void recvTimingReq(PacketPtr pkt) override;
+    void recvTimingResp(PacketPtr pkt) override;
 
     void doWritebacks(PacketList& writebacks, Tick forward_time) override;
 

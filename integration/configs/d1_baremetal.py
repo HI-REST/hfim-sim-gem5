@@ -30,7 +30,8 @@ import m5
 from m5.objects import *
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from d1_board import add_board_args, build_d1_system, cache_of, run
+from d1_board import (add_board_args, build_d1_system, cache_of,
+                      finalize_run, is_unmodeled_memory_stop, run)
 
 parser = add_board_args(argparse.ArgumentParser())
 parser.add_argument("--elf", required=True, help="bare-metal image (ELF)")
@@ -83,3 +84,5 @@ print(
     "d1_baremetal: stop=%s tick=%d lines=%d"
     % (cause, m5.curTick(), text.count(b"\n"))
 )
+if is_unmodeled_memory_stop(cause):
+    finalize_run(cause)

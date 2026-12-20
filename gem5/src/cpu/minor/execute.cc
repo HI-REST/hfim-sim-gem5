@@ -53,6 +53,7 @@
 #include "debug/MinorMem.hh"
 #include "debug/MinorTrace.hh"
 #include "debug/PCEvent.hh"
+#include "sim/unmodeled_memory_response.hh"
 
 namespace gem5
 {
@@ -89,7 +90,9 @@ Execute::Execute(const std::string &name_,
         params.executeLSQRequestsQueueSize,
         params.executeLSQTransfersQueueSize,
         params.executeLSQStoreBufferSize,
-        params.executeLSQMaxStoreBufferStoresPerCycle),
+        params.executeLSQMaxStoreBufferStoresPerCycle,
+        params.executeLSQPreserveErrors,
+        params.executeStopOnUnmodeledMemoryResponse),
     executeInfo(params.numThreads,
             ExecuteThreadInfo(params.executeCommitLimit)),
     interruptPriority(0),
@@ -332,7 +335,7 @@ Execute::updateBranchData(
     }
 }
 
-void
+bool
 Execute::handleMemResponse(MinorDynInstPtr inst,
     LSQ::LSQRequestPtr response, BranchData &branch, Fault &fault)
 {
@@ -378,6 +381,15 @@ Execute::handleMemResponse(MinorDynInstPtr inst,
         DPRINTF(MinorMem, "Trying to commit error response: %s\n",
             *inst);
 
+        if (lsq.stopsOnUnmodeledResponse()) {
+            warn("%s at tick %llu: unsupported memory response %s for "
+                 "inst %s, request address %#llx\n", name(), curTick(),
+                 packet->cmd.toString(), *inst, packet->getAddr());
+            stopForUnmodeledMemoryResponse(
+                is_store ? UnmodeledMemoryResponse::Store :
+                           UnmodeledMemoryResponse::Data);
+            return false;
+        }
         fatal("Received error response packet for inst: %s\n", *inst);
     } else if (is_store || is_load || is_prefetch || is_atomic) {
         assert(packet);
@@ -421,6 +433,7 @@ Execute::handleMemResponse(MinorDynInstPtr inst,
 
     /* Generate output to account for branches */
     tryToBranch(inst, fault, branch);
+    return true;
 }
 
 bool
@@ -1171,7 +1184,7 @@ Execute::commitInst(MinorDynInstPtr inst, bool early_memory_issue,
     return completed_inst;
 }
 
-void
+bool
 Execute::commit(ThreadID thread_id, bool only_commit_microops, bool discard,
     BranchData &branch)
 {
@@ -1291,7 +1304,8 @@ Execute::commit(ThreadID thread_id, bool only_commit_microops, bool discard,
 
                 lsq.popResponse(mem_response);
             } else {
-                handleMemResponse(inst, mem_response, branch, fault);
+                if (!handleMemResponse(inst, mem_response, branch, fault))
+                    return false;
                 committed_inst = true;
             }
 
@@ -1566,6 +1580,7 @@ Execute::commit(ThreadID thread_id, bool only_commit_microops, bool discard,
                 DPRINTF(MinorExecute, "Reached mem ref commit limit\n");
         }
     }
+    return true;
 }
 
 bool
@@ -1624,7 +1639,8 @@ Execute::evaluate()
             if (commit_info.drainState != NotDraining) {
                 if (commit_info.drainState == DrainCurrentInst) {
                     /* Commit only micro-ops, don't kill anything else */
-                    commit(commit_tid, true, false, branch);
+                    if (!commit(commit_tid, true, false, branch))
+                        return;
 
                     if (isInbetweenInsts(commit_tid))
                         setDrainState(commit_tid, DrainHaltFetch);
@@ -1635,7 +1651,8 @@ Execute::evaluate()
                     /* Kill all instructions */
                     while (getInput(commit_tid))
                         popInput(commit_tid);
-                    commit(commit_tid, false, true, branch);
+                    if (!commit(commit_tid, false, true, branch))
+                        return;
                 }
             } else {
                 /* Commit micro-ops only if interrupted.  Otherwise, commit
@@ -1644,7 +1661,8 @@ Execute::evaluate()
                         commit_tid);
                 bool only_commit_microops = interrupted &&
                                             hasInterrupt(commit_tid);
-                commit(commit_tid, only_commit_microops, false, branch);
+                if (!commit(commit_tid, only_commit_microops, false, branch))
+                    return;
             }
 
             /* Halt fetch, but don't do it until we have the current instruction in

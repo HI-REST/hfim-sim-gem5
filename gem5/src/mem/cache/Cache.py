@@ -182,6 +182,14 @@ class Cache(BaseCache):
     cxx_header = "mem/cache/cache.hh"
     cxx_class = "gem5::Cache"
 
+    stop_on_unmodeled_response = Param.Bool(
+        False, "Stop on a failed fill with an unsupported deferred snoop"
+    )
+    retire_empty_ifetch_invalidation = Param.Bool(
+        False, "Retire invalidations of absent lines after bad-address "
+        "instruction fills at read-only leaves with no response owed"
+    )
+
 
 class NoncoherentCache(BaseCache):
     type = "NoncoherentCache"

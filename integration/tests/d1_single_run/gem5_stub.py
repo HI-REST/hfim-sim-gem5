@@ -122,6 +122,8 @@ class SimObject:
 # gem5 defaults a builder reads back without setting them (Clint.py,
 # AllwinnerD1.py). Read only: they are not recorded.
 GEM5_DEFAULTS = {
+    "RiscvMinorCPU": {"fetch1RaiseAccessFault": False,
+                      "executeStopOnUnmodeledMemoryResponse": False},
     "Clint": {"pio_size": 0xC000},
     "AllwinnerD1Uart": {"pio_size": 0x400},
 }

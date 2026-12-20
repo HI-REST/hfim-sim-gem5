@@ -85,6 +85,7 @@ class ISA : public BaseISA
     using Params = RiscvISAParams;
 
     void clear() override;
+    Fault newInstructionAccessFault(Addr vaddr) const override;
 
     PCStateBase*
     newPCState(Addr new_inst_addr=0) const override

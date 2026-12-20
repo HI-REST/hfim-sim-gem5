@@ -417,6 +417,7 @@ def _c906_pipeline(cpu):
     cpu.fetch1FetchLimit = 2
     cpu.fetch2InputBufferSize = 3
     cpu.fetch1C906BTB = True
+    cpu.fetch1RaiseAccessFault = True
     cpu.decodeInputWidth = 1
     cpu.decodeInputBufferSize = 1
     cpu.executeInputBufferSize = 1
@@ -442,6 +443,8 @@ def _c906_pipeline(cpu):
     cpu.executeLSQStoreBufferSize = 4  # aq_lsu_stb.v
     cpu.executeLSQMaxStoreBufferStoresPerCycle = 1
     cpu.executeLSQRequestsQueueSize = 4
+    cpu.executeLSQPreserveErrors = True
+    cpu.executeStopOnUnmodeledMemoryResponse = True
     # Eight independent line fills in aq_lsu_lfb. Keep the four-entry
     # request queue and store buffer separate from outstanding transfers.
     cpu.executeLSQTransfersQueueSize = 8
@@ -467,6 +470,12 @@ def _c906_l1(system, icache, dcache, lfb):
     """The C906 L1 hit and miss paths, whatever the memory side is."""
     icache.mshrs = 2
     icache.write_buffers = 4
+    # Only a fetch stage that handles the error can consume this reply.
+    if getattr(system.cpu, "fetch1RaiseAccessFault", False):
+        icache.retire_empty_ifetch_invalidation = True
+    if getattr(system.cpu, "executeStopOnUnmodeledMemoryResponse", False):
+        icache.stop_on_unmodeled_response = True
+        dcache.stop_on_unmodeled_response = True
     # The six-bit physical interlock in aq_lsu_lfb_entry is specific to
     # 32kB, 4-way and 64-byte lines. Other geometries keep generic miss
     # handling (BoardProfile.c906_lfb).
@@ -779,6 +788,16 @@ CAUSE_UART_LINES = "uart_lines"
 # refuse the two stops together; this names the end if it happens anyway).
 CAUSE_MAX_UART_LINES = "max_uart_lines"
 MAX_INSTS_CAUSE = "a thread reached the max instruction count"
+UNMODELED_RESPONSE_EXIT_CODE = 86
+UNMODELED_RESPONSE_CAUSES = frozenset((
+    "FIM_SIMULATOR_STOP_V1 unmodeled_data_response",
+    "FIM_SIMULATOR_STOP_V1 unmodeled_store_response",
+    "FIM_SIMULATOR_STOP_V1 unmodeled_cache_response",
+))
+
+
+def is_unmodeled_memory_stop(cause):
+    return cause in UNMODELED_RESPONSE_CAUSES
 
 
 def report_exit(cause, total_insts):
@@ -792,13 +811,23 @@ def report_exit(cause, total_insts):
     sys.stdout.flush()
 
 
+def finalize_run(cause):
+    """Flush simulator artifacts before propagating a model stop."""
+    m5.stats.dump()
+    import _m5.core
+    _m5.core.doExitCleanup()
+    if is_unmodeled_memory_stop(cause):
+        raise SystemExit(UNMODELED_RESPONSE_EXIT_CODE)
+
+
 def single_run_cause(cause):
     """The exit cause a --stop-at-fim-exit run prints. It ends at fim_exit
     or at a limit (a hang: max_insts, max_ticks, max_uart_lines); anything
     else ended it without reaching fim_exit, and is printed as an abort,
     which hfim-core counts as a crash, so the run is never compared with
     the golden."""
-    if cause in (CAUSE_FIM_EXIT, CAUSE_HANG, CAUSE_MAX_TICKS):
+    if (is_unmodeled_memory_stop(cause) or
+            cause in (CAUSE_FIM_EXIT, CAUSE_HANG, CAUSE_MAX_TICKS)):
         return cause
     if cause == CAUSE_UART_LINES:
         return CAUSE_MAX_UART_LINES
@@ -839,7 +868,10 @@ def run(stop_after_lines=0, max_ticks=0, chunk_ticks=0, progress=None):
         ev = m5.simulate(step)
         if ev.getCause() != "simulate() limit reached":
             cause = ev.getCause()
-            if cause == "fim_exit_at_pc":
+            if is_unmodeled_memory_stop(cause):
+                if ev.getCode() != UNMODELED_RESPONSE_EXIT_CODE:
+                    raise RuntimeError("Invalid unmodeled memory stop code")
+            elif cause == "fim_exit_at_pc":
                 cause = CAUSE_FIM_EXIT
             elif cause == MAX_INSTS_CAUSE:
                 cause = CAUSE_HANG
@@ -858,7 +890,7 @@ def run(stop_after_lines=0, max_ticks=0, chunk_ticks=0, progress=None):
                 cause = CAUSE_UART_LINES
                 break
     text = open(term, "rb").read() if os.path.exists(term) else b""
-    if stop_after_lines:
+    if stop_after_lines and not is_unmodeled_memory_stop(cause):
         lines = text.split(b"\n")
         if len(lines) > stop_after_lines:
             text = b"\n".join(lines[:stop_after_lines]) + b"\n"

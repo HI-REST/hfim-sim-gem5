@@ -466,6 +466,9 @@ class MSHR : public QueueEntry, public Printable
      */
     bool hasTargets() const { return !targets.empty(); }
 
+    // Deferred snoops remain on the active fill until it completes.
+    const TargetList &getActiveTargets() const { return targets; }
+
     /**
      * Returns a reference to the first target.
      * @return A pointer to the first target.
