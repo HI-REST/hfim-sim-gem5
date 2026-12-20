@@ -31,9 +31,9 @@ import m5
 from m5.objects import *
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from d1_board import (build_d1_system, drop_columns, elf_symbols,
-                      finalize_run, is_unmodeled_memory_stop, parse_pokes,
-                      report_exit, run, symbol_addr)
+from d1_board import (build_d1_system, drain_for_checkpoint, drop_columns,
+                      elf_symbols, finalize_run, is_unmodeled_memory_stop,
+                      parse_pokes, report_exit, run, symbol_addr)
 from d1_run_args import (arm_single_run, checkpoint_present,
                          refuse_line_stop_in_single_run, run_parser)
 from d1_board import CAUSE_FIM_EXIT, fail
@@ -89,6 +89,10 @@ def main():
         if cause != CAUSE_FIM_EXIT:
             fail("fim_golden_d1: the image never reached %s (%s)"
                              % (args.checkpoint_symbol, cause))
+        cause = drain_for_checkpoint()
+        if cause:
+            report_exit(cause, system.cpu.totalInsts())
+            finalize_run(cause)
         m5.checkpoint(args.checkpoint_dir)
         print("fim_golden_d1: checkpoint at %s, tick %d -> %s"
               % (args.checkpoint_symbol, m5.curTick(), args.checkpoint_dir))

@@ -820,6 +820,29 @@ def finalize_run(cause):
         raise SystemExit(UNMODELED_RESPONSE_EXIT_CODE)
 
 
+def drain_for_checkpoint():
+    """Drain as m5.drain() does, and keep a model stop. m5.drain() simulates
+    until "Finished drain" and discards every other exit event. A load or a
+    buffered store whose error response arrives during the drain keeps its
+    place in the LSQ, so that drain would never finish and the stop would
+    never reach the wrapper. Returns the cause of the stop, or None once
+    the system is drained (m5.checkpoint then finds nothing left to drain)."""
+    import _m5.drain
+    manager = _m5.drain.DrainManager.instance()
+    while not manager.isDrained():
+        if manager.tryDrain():
+            break
+        event = m5.simulate()
+        while event.getCause() != "Finished drain":
+            cause = event.getCause()
+            if is_unmodeled_memory_stop(cause):
+                if event.getCode() != UNMODELED_RESPONSE_EXIT_CODE:
+                    raise RuntimeError("Invalid unmodeled memory stop code")
+                return cause
+            event = m5.simulate()
+    return None
+
+
 def single_run_cause(cause):
     """The exit cause a --stop-at-fim-exit run prints. It ends at fim_exit
     or at a limit (a hang: max_insts, max_ticks, max_uart_lines); anything

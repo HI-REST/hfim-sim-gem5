@@ -94,14 +94,18 @@ version: 23.7.0            # nv-gem5 v23.0 fork + FIM injector; bump major when 
                            # instruction fetch that nothing answers raises the
                            # RISC-V instruction access fault. Before, the core
                            # ran the bytes of the error reply, and such a run
-                           # did not repeat. A load, a store or an L1 fill that
-                           # gets an error response stops gem5 with exit status
-                           # 86 and one stderr line, FIM_SIMULATOR_STOP_V1
-                           # unmodeled_data_response, unmodeled_store_response
-                           # or unmodeled_cache_response. Before, that was a
+                           # did not repeat. A load or a store that gets an
+                           # error response, or an L1 fill whose error response
+                           # meets a snoop the cache cannot retire, stops gem5
+                           # with exit status 86 and one stderr line,
+                           # FIM_SIMULATOR_STOP_V1 unmodeled_data_response,
+                           # unmodeled_store_response or
+                           # unmodeled_cache_response. Before, that was a
                            # fatal, a panic, a failed cache assertion or a
                            # store dropped without a word. hfim 1.19.4 records
-                           # the stop as infrastructure_failure. The generic
+                           # the stop as infrastructure_failure. A page-table
+                           # walk that gets an error response is not covered
+                           # and still ends gem5 on an assertion. The generic
                            # MinorCPU and SE are unchanged. D1 cache results
                            # on C906MinorCPU differ from 23.6.0: measure both
                            # L1 targets afresh and keep earlier results

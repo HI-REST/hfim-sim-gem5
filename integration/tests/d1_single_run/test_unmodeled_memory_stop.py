@@ -105,6 +105,81 @@ def wrapper_child(out, reason, event_code, wrapper):
         script.main()
 
 
+def drain_child(out, reason, event_code):
+    """Stage 1 of the golden: the checkpoint symbol commits, then the drain
+    before the checkpoint meets the recorded events."""
+    sys.path.insert(0, str(stub.CONFIGS))
+    with stub.stub_gem5(out):
+        import d1_board
+
+        d1_board.elf_symbols = lambda _path: {"fim_init": 0x1000}
+        d1_board.terminal_path = lambda: str(out / "terminal")
+        m5 = sys.modules["m5"]
+        m5.disableAllListeners = lambda: None
+        m5.instantiate = lambda *_args: None
+
+        def event(cause, code=0):
+            return types.SimpleNamespace(getCause=lambda: cause,
+                                         getCode=lambda: code)
+
+        # The run to the symbol, then what the drain simulates.
+        events = [event("fim_exit_at_pc"), event("an unrelated exit")]
+        if reason in REASONS:
+            events.append(event(reason, event_code))
+        events.append(event("Finished drain"))
+
+        def next_event(*_step):
+            found = events.pop(0)
+            if found.getCause() in REASONS and found.getCode() == 86:
+                print(found.getCause(), file=sys.stderr, flush=True)
+            return found
+
+        m5.simulate = next_event
+        m5.stats = types.SimpleNamespace(
+            dump=lambda: (out / "stats.txt").write_text("stats\n"))
+
+        def checkpoint(_dir):
+            assert manager.isDrained() and not events
+            (out / "checkpointed").touch()
+            raise SystemExit(0)      # stage 2 is another process
+
+        m5.checkpoint = checkpoint
+
+        class Manager:
+            tries = 0
+
+            def isDrained(self):
+                return self.tries > 1
+
+            def tryDrain(self):
+                # Objects still busy on the first try, done on the second.
+                self.tries += 1
+                assert self.tries == 1 or not events
+                return self.tries > 1
+
+        manager = Manager()
+        sys.modules["_m5"] = types.ModuleType("_m5")
+        core = types.ModuleType("_m5.core")
+        core.doExitCleanup = lambda: (out / "cleanup").touch()
+        drain = types.ModuleType("_m5.drain")
+        drain.DrainManager = types.SimpleNamespace(instance=lambda: manager)
+        sys.modules["_m5"].core, sys.modules["_m5.core"] = core, core
+        sys.modules["_m5"].drain, sys.modules["_m5.drain"] = drain, drain
+        sys.argv = ["fim_golden_d1.py", "--cmd=unused.elf", *STUDY[:-1],
+                    "--checkpoint-dir", str(out / "cpt"),
+                    "--checkpoint-symbol", "fim_init"]
+        script = importlib.import_module("fim_golden_d1")
+        orig = d1_board.build_d1_system
+
+        def build(args, elf):
+            system = orig(args, elf)
+            system.cpu.totalInsts = lambda: 5
+            return system
+
+        script.build_d1_system = build
+        script.main()
+
+
 def start_child(out, reason, event_code, wrapper):
     return subprocess.run(
         [sys.executable, "-B", __file__, str(out), reason, str(event_code),
@@ -128,6 +203,26 @@ def test_wrappers_finish_artifacts_before_terminal_exit(tmp_path, wrapper):
         assert f"FIM_EXIT_CAUSE: {expected}\n" in result.stdout
 
 
+def test_golden_keeps_a_stop_met_while_draining_for_the_checkpoint(tmp_path):
+    """m5.drain() would discard the stop and never finish the drain."""
+    for index, reason in enumerate((*REASONS, "none")):
+        out = tmp_path / str(index)
+        out.mkdir()
+        special = index < len(REASONS)
+        result = start_child(out, reason, 86, "drain")
+        assert result.returncode == (86 if special else 0), result.stderr
+        assert result.stderr == (reason + "\n" if special else "")
+        assert (out / "checkpointed").exists() is not special
+        assert (out / "cleanup").exists() is special
+        if special:
+            assert f"FIM_EXIT_CAUSE: {reason}\n" in result.stdout
+            assert "FIM_TOTAL_INSTRUCTIONS: 5\n" in result.stdout
+    result = start_child(tmp_path, REASONS[1], 0, "drain")
+    assert result.returncode == 1
+    assert "Invalid unmodeled memory stop code" in result.stderr
+    assert not (tmp_path / "checkpointed").exists()
+
+
 def test_bad_event_code_refuses_terminal_status(tmp_path):
     result = start_child(tmp_path, REASONS[0], 0, "fim_inject_d1")
     assert result.returncode == 1
@@ -136,5 +231,8 @@ def test_bad_event_code_refuses_terminal_status(tmp_path):
 
 
 if __name__ == "__main__":
-    wrapper_child(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]),
-                  sys.argv[4])
+    if sys.argv[4] == "drain":
+        drain_child(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]))
+    else:
+        wrapper_child(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]),
+                      sys.argv[4])
