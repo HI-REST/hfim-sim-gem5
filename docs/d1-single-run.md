@@ -412,9 +412,10 @@ precise:
 - An instruction that traps by itself gives its PC to the bus fault:
   cause and `mtval` are those of the failed read.
 - A second failed read gets its own trap, after the first instruction
-  of the first handler. When the awaited value is that of the second
-  read, both responses are back before anything retires and there is
-  one trap with the first address.
+  of the first handler. The two halves of a T-Head paired load are two
+  reads. When the awaited value is that of the second read, both
+  responses are back before anything retires and there is one trap with
+  the first address.
 - An interrupt taken first drops the pending fault.
 - A store that gets an error response is dropped and the run goes on.
   The core does not look at the write response (`pad_biu_bresp` is

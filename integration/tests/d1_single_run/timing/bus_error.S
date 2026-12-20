@@ -197,10 +197,24 @@ hit:
 
 /* A CSR write flushes the pipeline, which waits for the response. */
 flush:
-    begin window
+    begin pair
     ld s1,0(s2)
     addi s5,s5,1
     csrw sscratch,s4
+    tail
+
+/* Both halves of a paired load fail, then both halves of a paired store. */
+pair:
+    begin pair_quiet
+    .word 0xf989448b  /* th.ldd s1,s8,(s2),0,4 */
+    addi s3,s1,1
+    tail
+pair_quiet:
+    begin pair_store
+    tail
+pair_store:
+    begin window
+    .word 0xf9495a0b  /* th.sdd s4,s4,(s2),0,4 */
     tail
 
 /* Nothing needs the value. How far the core gets depends on how long
@@ -278,6 +292,9 @@ expect:
     .dword 5,0x60c,0x1000000,-1,0,0x55,0 /* jump */
     .dword 5,0x664,0x1000000,-1,7,0,0 /* hit */
     .dword 5,0x6bc,0x1000000,-1,0x55,0x55,1 /* flush */
+    .dword 5,0x10,0x1000008,-1,0,-1,0 /* pair */
+    .dword -1,0x55,0x55,0x55,0xc /* pair_quiet */
+    .dword -1,0x55,0x55,0x55,0xc /* pair_store */
 expect_end:
 .balign 64
 table:

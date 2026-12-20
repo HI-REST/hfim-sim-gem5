@@ -27,7 +27,7 @@ and the 64-bit object named `result`.
 | `pair_base` | Check the effective addresses when either or both destinations coincide with the address register. |
 | `pair_lanes` | Exercise both store widths, all three load forms, sign and zero extension, both zero destinations and a cache line crossing. |
 | `pair_repeat` | Compare warm reads into distinct and repeated destinations across eleven repeats. |
-| `bus_error` | A read the bus answers with an error gives all ones and traps late. Seventeen cases log cause, saved PC, address and registers; the log of both machines must be the table in the program. A store that fails is dropped. |
+| `bus_error` | A read the bus answers with an error gives all ones and traps late. Twenty cases log cause, saved PC, address and registers; the log of both machines must be the table in the program. A store that fails is dropped. |
 
 The [XTheadMemPair specification](https://github.com/XUANTIE-RV/thead-extension-spec/blob/master/xtheadmempair/ldd.adoc)
 reserves overlapping destinations. The D1 profile follows the measured
