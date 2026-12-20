@@ -69,6 +69,8 @@ class BaseISA : public SimObject
 
   public:
     virtual PCStateBase *newPCState(Addr new_inst_addr=0) const = 0;
+    /// ISAs that model instruction bus errors supply a synchronous fault.
+    virtual Fault newInstructionAccessFault(Addr) const { return NoFault; }
     virtual void clear() {}
     virtual void clearLoadReservation(ContextID cid) {}
 

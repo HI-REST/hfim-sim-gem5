@@ -84,6 +84,29 @@ def fs23(argv):
 FS23_DEFAULT = ["--cpu-type=MinorCPU", "--cpu-clock=1008MHz"]
 
 
+# These settings were absent from both earlier machines. Keep the old
+# records intact and check the exact additions on the current builder.
+def _error_fields(cached):
+    fields = [("system.cpu", "fetch1RaiseAccessFault"),
+              ("system.cpu", "executeLSQPreserveErrors"),
+              ("system.cpu", "executeStopOnUnmodeledMemoryResponse")]
+    if cached:
+        fields.extend((
+            ("system.cpu.icache", "retire_empty_ifetch_invalidation"),
+            ("system.cpu.icache", "stop_on_unmodeled_response"),
+            ("system.cpu.dcache", "stop_on_unmodeled_response"),
+        ))
+    return fields
+
+
+def _historical_fields(machine, cached):
+    # Project only a copy of the new observation after requiring each True.
+    before = {section: params.copy() for section, params in machine.items()}
+    for section, key in _error_fields(cached):
+        assert before[section].pop(key) is True
+    return before
+
+
 def _part(section, key):
     """Which option group owns a recorded parameter: the core
     (C906MinorCPU), the CPU clock (--cpu-clock) or the memory side
@@ -124,6 +147,7 @@ def test_the_generic_machine_has_no_c906_setting(board):
     c906 = {"fetch1C906BTB", "c906_bare_dtlb", "c906_split_pairs",
             "c906_lfb", "response_from_arrival", "executeForwardToAG",
             "executeStrictCommit", "extraCommitLatExpr", "postCommitLat"}
+    c906.update(key for _, key in _error_fields(True))
     assert not {k for params in machine.values() for k in params} & c906
     assert machine["system.cpu_clk_domain"]["clock"] == "ticks:1000"
     assert "system.cpu_axi" not in machine
@@ -135,7 +159,26 @@ def test_the_generic_machine_has_no_c906_setting(board):
 
 @pytest.mark.parametrize("run", FS23, ids=lambda r: " ".join(r["argv"]))
 def test_an_explicit_nezha_selection_is_the_fs23_machine(board, run):
-    assert record(board, fs23_replay(run["argv"])) == run["machine"]
+    current = record(board, fs23_replay(run["argv"]))
+    cached = "--no-caches" not in run["argv"]
+    assert _historical_fields(current, cached) == run["machine"]
+
+
+@pytest.mark.parametrize("enabled", [False, None], ids=["disabled", "unset"])
+def test_empty_invalidation_requires_fetch_handling(board, monkeypatch, enabled):
+    pipeline = board._c906_pipeline
+
+    def without_handler(cpu):
+        pipeline(cpu)
+        if enabled is None:
+            del cpu._params["fetch1RaiseAccessFault"]
+        else:
+            cpu.fetch1RaiseAccessFault = False
+
+    monkeypatch.setattr(board, "_c906_pipeline", without_handler)
+    current = record(board, NEZHA)
+    for params in current.values():
+        assert "retire_empty_ifetch_invalidation" not in params
 
 
 def test_the_explicit_nezha_selection_says_it_is_calibrated(board, capsys):
@@ -147,10 +190,11 @@ def test_the_explicit_nezha_selection_says_it_is_calibrated(board, capsys):
 
 
 def test_c906minorcpu_alone_changes_the_core_and_l1_only(board, capsys):
-    """C906MinorCPU adds fs23's core and L1 settings, none of its clock,
-    port or memory settings."""
+    """Add the fs23 core, L1 and new error options, leaving clocks,
+    port and memory settings unchanged."""
     alone = record(board, ["--cpu-type=C906MinorCPU"])
-    assert stub.changes(released(), alone) == _fs23_changes("core")
+    original = _historical_fields(alone, True)
+    assert stub.changes(released(), original) == _fs23_changes("core")
     assert alone["system.cpu_clk_domain"]["clock"] == "ticks:1000"
     assert "system.cpu_axi" not in alone
     assert alone["system.cpu.icache"]["mem_side"] \
@@ -382,11 +426,14 @@ def _machine_of_command(argv):
 
 @pytest.mark.parametrize("kind", sorted(EXIT))
 def test_an_fs23_run_replays_on_this_builder(board, kind):
-    """Every parameter the builder sets for the replayed command line is
-    what gem5 instantiated in the fs23 run; the original command line
-    now builds the generic MinorCPU, which differs."""
+    """Match the historical config with exactly the new opt-ins absent.
+    The original command line now builds the generic MinorCPU."""
     argv, config_ini = _probe_command(kind)
     assert "--cpu-type=MinorCPU" in argv
     replayed = _machine_of_command(fs23_replay(argv))
-    assert stub.ini_mismatches(replayed, config_ini) == []
+    expected = [(section, key, True, "missing")
+                for section, key in _error_fields(True)]
+    for section, key in _error_fields(True):
+        assert replayed[section][key] is True
+    assert sorted(stub.ini_mismatches(replayed, config_ini)) == sorted(expected)
     assert stub.ini_mismatches(_machine_of_command(argv), config_ini) != []

@@ -3,7 +3,7 @@ name: hfim-sim-gem5
 description: >-
   gem5 23.0 (the nv-gem5 fork with NVMain) and HFIM's fault injectors, with
   the classic and the Ruby memory systems; runs gem5-se benchmarks.
-version: 23.6.0            # nv-gem5 v23.0 fork + FIM injector; bump major when the
+version: 23.7.0            # nv-gem5 v23.0 fork + FIM injector; bump major when the
                            # injector contract (report shape, params) changes
                            # 23.0.2: the Ruby route reads a physical address
                            # (was passing a virtual one) and walks past
@@ -90,6 +90,26 @@ version: 23.6.0            # nv-gem5 v23.0 fork + FIM injector; bump major when 
                            # Rebuild D1 goldens, measure both L1 targets
                            # afresh and keep earlier D1 results separate
                            # (docs/d1-single-run.md).
+                           # 23.7.0: on the D1 board with C906MinorCPU, an
+                           # instruction fetch that nothing answers raises the
+                           # RISC-V instruction access fault. Before, the core
+                           # ran the bytes of the error reply, and such a run
+                           # did not repeat. A load or a store that gets an
+                           # error response, or an L1 fill whose error response
+                           # meets a snoop the cache cannot retire, stops gem5
+                           # with exit status 86 and one stderr line,
+                           # FIM_SIMULATOR_STOP_V1 unmodeled_data_response,
+                           # unmodeled_store_response or
+                           # unmodeled_cache_response. Before, that was a
+                           # fatal, a panic, a failed cache assertion or a
+                           # store dropped without a word. hfim 1.19.4 records
+                           # the stop as infrastructure_failure. A page-table
+                           # walk that gets an error response is not covered
+                           # and still ends gem5 on an assertion. The generic
+                           # MinorCPU and SE are unchanged. D1 cache results
+                           # on C906MinorCPU differ from 23.6.0: measure both
+                           # L1 targets afresh and keep earlier results
+                           # separate (docs/d1-single-run.md).
 core: ">=1.1,<2"           # hfim versions this simulator is built against
 backends: [gem5, gem5-ruby]
 guest_output:              # SE (since 23.5.0): a core that passes `option` to the
@@ -123,10 +143,7 @@ platforms:                 # what each platform's scripts accept; hfim stops a
     # them without it.
 runtime:
   docker:
-    image: hfim-sim-gem5:23.6.0
-    prebuilt:
-      ref: ghcr.io/hi-rest/hfim-sim-gem5@sha256:6d0b495fdd47e63e5e506cb8cfec81b68f68da6cadc104878a32c71fbee5df02
-      platforms: [linux/amd64, linux/arm64]
+    image: hfim-sim-gem5:23.7.0
     binary:
       gem5: /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt
       gem5-ruby: /opt/hfim-sim-gem5/gem5/build/RISCV_MESI_Two_Level/gem5.opt

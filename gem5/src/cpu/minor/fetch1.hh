@@ -227,6 +227,9 @@ class Fetch1 : public Named
     /** Maximum number of fetches allowed in flight (in queues or memory) */
     unsigned int fetchLimit;
 
+    /** Deliver synchronous instruction access faults for bus errors. */
+    const bool raiseAccessFault;
+
   protected:
     /** Cycle-by-cycle state */
 

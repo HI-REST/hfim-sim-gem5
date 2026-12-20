@@ -27,7 +27,8 @@ from m5.objects import *
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from d1_board import (build_d1_system, cache_of, drop_columns, elf_symbols,
-                      fail, parse_pokes, report_exit, run, single_run_cause,
+                      fail, finalize_run, parse_pokes, report_exit, run,
+                      single_run_cause,
                       symbol_addr)
 from d1_run_args import (arm_single_run, checkpoint_present,
                          refuse_line_stop_in_single_run, run_parser)
@@ -146,9 +147,7 @@ def main():
     open(os.path.join(out, "simout"), "wb").write(
         drop_columns(text, set(args.uart_drop_column)))
     report_exit(cause, system.cpu.totalInsts())
-    m5.stats.dump()
-    import _m5.core
-    _m5.core.doExitCleanup()
+    finalize_run(cause)
 
 
 if __name__ == "__m5_main__":

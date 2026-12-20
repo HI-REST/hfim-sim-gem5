@@ -50,6 +50,7 @@
 #include "debug/Drain.hh"
 #include "debug/Fetch.hh"
 #include "debug/MinorTrace.hh"
+#include "sim/full_system.hh"
 
 namespace gem5
 {
@@ -76,6 +77,7 @@ Fetch1::Fetch1(const std::string &name_,
     lineSnap(params.fetch1LineSnapWidth),
     maxLineWidth(params.fetch1LineWidth),
     fetchLimit(params.fetch1FetchLimit),
+    raiseAccessFault(params.fetch1RaiseAccessFault),
     fetchInfo(params.numThreads),
     threadPriority(0),
     requests(name_ + ".requests", "lines", params.fetch1FetchLimit),
@@ -557,6 +559,15 @@ Fetch1::processResponse(Fetch1::FetchRequestPtr response,
 {
     Fetch1ThreadInfo &thread = fetchInfo[response->id.threadId];
     PacketPtr packet = response->packet;
+
+    // Only live responses reach here. Use the first requested parcel,
+    // not the aligned packet address. Fetch2 keeps the instruction start
+    // separately when a variable-length instruction spans two fetches.
+    if (raiseAccessFault && packet && packet->isError() && FullSystem &&
+        response->fault == NoFault) {
+        auto *isa = cpu.getContext(response->id.threadId)->getIsaPtr();
+        response->fault = isa->newInstructionAccessFault(response->pc);
+    }
 
     /* Pass the prefetch abort (if any) on to Fetch2 in a ForwardLineData
      * structure */

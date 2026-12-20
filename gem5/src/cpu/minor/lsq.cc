@@ -50,6 +50,7 @@
 #include "cpu/utils.hh"
 #include "debug/Activity.hh"
 #include "debug/MinorMem.hh"
+#include "sim/unmodeled_memory_response.hh"
 
 namespace gem5
 {
@@ -626,6 +627,8 @@ LSQ::SplitDataRequest::retireResponse(PacketPtr response)
 {
     assert(inst->translationFault == NoFault);
     assert(numRetiredFragments < numTranslatedFragments);
+    if (port.preserveErrors)
+        assert(numRetiredFragments < numIssuedFragments);
 
     DPRINTFS(MinorMem, (&port), "Retiring fragment addr: 0x%x size: %d"
         " offset: 0x%x (retired fragment num: %d)\n",
@@ -662,7 +665,17 @@ LSQ::SplitDataRequest::retireResponse(PacketPtr response)
         }
     }
 
-    /* Complete early if we're skipping are no more in-flight accesses */
+    // A prior fragment can fail before the port allows the next one
+    // to retry. Keep the queue owner and the error until that callback.
+    if (port.preserveErrors && skipped &&
+        (state == RequestNeedsRetry || state == StoreBufferNeedsRetry)) {
+        panic_if(port.state != MemoryNeedsRetry ||
+                 port.retryRequest != this || !packet->isError() ||
+                 sentAllPackets(), "Inconsistent split request awaiting retry");
+        return;
+    }
+
+    // Complete a skipped burst once all accepted fragments have returned.
     if (skipped && !hasPacketsInMemSystem()) {
         DPRINTFS(MinorMem, (&port), "Completed skipped burst\n");
         setState(Complete);
@@ -1049,6 +1062,16 @@ LSQ::tryToSendToTransfers(LSQRequestPtr request)
         return;
     }
 
+    if (preserveErrors && request->skippedMemAccess()) {
+        // An accepted fragment failed while other replies were outstanding.
+        // Transfer ownership without sending the remaining fragments.
+        assert(request->state == LSQRequest::RequestIssuing);
+        assert(request->packet && request->packet->isError());
+        assert(request->hasPacketsInMemSystem());
+        moveFromRequestsToTransfers(request);
+        return;
+    }
+
     if (!execute.instIsRightStream(request->inst)) {
         /* Wrong stream, try to abort the transfer but only do so if
          *  there are no packets in flight */
@@ -1365,6 +1388,8 @@ LSQ::recvTimingResp(PacketPtr response)
         *(request->inst), response->getAddr(),
         response->cmd.toString());
 
+    if (preserveErrors)
+        assert(numAccessesInMemorySystem != 0);
     numAccessesInMemorySystem--;
 
     if (response->isError()) {
@@ -1384,7 +1409,18 @@ LSQ::recvTimingResp(PacketPtr response)
         break;
       case LSQRequest::StoreBufferIssuing:
       case LSQRequest::StoreBufferNeedsRetry:
-        /* Response to a request from the store buffer */
+        // A committed store failure cannot be reported to Execute.
+        if (preserveErrors && response->isError() &&
+            stopOnUnmodeledResponse) {
+            warn("%s at tick %llu: unsupported store response %s for "
+                 "inst %s, fragment address %#llx\n", name(), curTick(),
+                 response->cmd.toString(), *request->inst, response->getAddr());
+            request->retireResponse(response);
+            stopForUnmodeledMemoryResponse(UnmodeledMemoryResponse::Store);
+            return true;
+        }
+        panic_if(preserveErrors && response->isError(),
+                 "MinorCPU cannot retire a failed buffered store");
         request->retireResponse(response);
 
         /* Remove completed requests unless they are barriers (which will
@@ -1423,6 +1459,22 @@ LSQ::recvReqRetry()
 
     switch (retryRequest->state) {
       case LSQRequest::RequestNeedsRetry:
+        if (preserveErrors && retryRequest->skippedMemAccess()) {
+            // The rejected fragment was never issued. Preserve the error
+            // for Execute and let any other accepted fragments drain.
+            auto *request = retryRequest;
+            panic_if(requests.empty() || requests.front() != request ||
+                     !request->packet || !request->packet->isError() ||
+                     request->sentAllPackets(),
+                     "Invalid failed split request at retry");
+            request->setState(request->hasPacketsInMemSystem() ?
+                LSQRequest::RequestIssuing : LSQRequest::Complete);
+            moveFromRequestsToTransfers(request);
+            retryRequest = nullptr;
+            state = MemoryRunning;
+            cpu.wakeupOnEvent(Pipeline::ExecuteStageId);
+            return;
+        }
         /* Retry in the requests queue */
         retryRequest->setState(LSQRequest::Translated);
         break;
@@ -1459,6 +1511,9 @@ LSQ::recvReqRetry()
 
         retryRequest = NULL;
     }
+
+    if (preserveErrors && state == MemoryRunning)
+        retryRequest = nullptr;
 }
 
 LSQ::LSQ(std::string name_, std::string dcache_port_name_,
@@ -1466,10 +1521,13 @@ LSQ::LSQ(std::string name_, std::string dcache_port_name_,
     unsigned int in_memory_system_limit, unsigned int line_width,
     unsigned int requests_queue_size, unsigned int transfers_queue_size,
     unsigned int store_buffer_size,
-    unsigned int store_buffer_cycle_store_limit) :
+    unsigned int store_buffer_cycle_store_limit, bool preserve_errors,
+    bool stop_on_unmodeled_response) :
     Named(name_),
     cpu(cpu_),
     execute(execute_),
+    preserveErrors(preserve_errors || stop_on_unmodeled_response),
+    stopOnUnmodeledResponse(stop_on_unmodeled_response),
     dcachePort(dcache_port_name_, *this, cpu_),
     lastMemBarrier(cpu.numThreads, 0),
     state(MemoryRunning),

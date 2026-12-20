@@ -31,7 +31,8 @@ import m5
 from m5.objects import *
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from d1_board import (build_d1_system, drop_columns, elf_symbols,
+from d1_board import (build_d1_system, drain_for_checkpoint, drop_columns,
+                      elf_symbols, finalize_run, is_unmodeled_memory_stop,
                       parse_pokes, report_exit, run, symbol_addr)
 from d1_run_args import (arm_single_run, checkpoint_present,
                          refuse_line_stop_in_single_run, run_parser)
@@ -82,9 +83,16 @@ def main():
 
     if stage1:
         cause, _ = run(max_ticks=args.max_ticks)
+        if is_unmodeled_memory_stop(cause):
+            report_exit(cause, system.cpu.totalInsts())
+            finalize_run(cause)
         if cause != CAUSE_FIM_EXIT:
             fail("fim_golden_d1: the image never reached %s (%s)"
                              % (args.checkpoint_symbol, cause))
+        cause = drain_for_checkpoint()
+        if cause:
+            report_exit(cause, system.cpu.totalInsts())
+            finalize_run(cause)
         m5.checkpoint(args.checkpoint_dir)
         print("fim_golden_d1: checkpoint at %s, tick %d -> %s"
               % (args.checkpoint_symbol, m5.curTick(), args.checkpoint_dir))
@@ -101,7 +109,8 @@ def main():
                       max_ticks=args.max_ticks,
                       progress=(system.cpu.totalInsts
                                 if args.stop_at_fim_exit else None))
-    if args.stop_at_fim_exit and cause != CAUSE_FIM_EXIT:
+    if (args.stop_at_fim_exit and cause != CAUSE_FIM_EXIT and
+            not is_unmodeled_memory_stop(cause)):
         fail("fim_golden_d1: the golden never reached fim_exit "
                          "(%s at tick %d)" % (cause, m5.curTick()))
     out = m5.options.outdir
@@ -109,9 +118,7 @@ def main():
     open(os.path.join(out, "simout"), "wb").write(
         drop_columns(text, set(args.uart_drop_column)))
     report_exit(cause, system.cpu.totalInsts())
-    m5.stats.dump()
-    import _m5.core
-    _m5.core.doExitCleanup()
+    finalize_run(cause)
 
 
 if __name__ == "__m5_main__":

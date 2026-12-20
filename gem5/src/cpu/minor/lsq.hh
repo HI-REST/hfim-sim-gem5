@@ -71,6 +71,10 @@ class LSQ : public Named
     MinorCPU &cpu;
     Execute &execute;
 
+    /** Preserve failed split requests until all accepted replies return. */
+    const bool preserveErrors;
+    const bool stopOnUnmodeledResponse;
+
   protected:
     /** State of memory access for head access. */
     enum MemoryState
@@ -655,11 +659,14 @@ class LSQ : public Named
         unsigned int max_accesses_in_memory_system, unsigned int line_width,
         unsigned int requests_queue_size, unsigned int transfers_queue_size,
         unsigned int store_buffer_size,
-        unsigned int store_buffer_cycle_store_limit);
+        unsigned int store_buffer_cycle_store_limit, bool preserve_errors,
+        bool stop_on_unmodeled_response);
 
     virtual ~LSQ();
 
   public:
+    bool stopsOnUnmodeledResponse() const { return stopOnUnmodeledResponse; }
+
     /** Step checks the queues to see if their are issuable transfers
      *  which were not otherwise picked up by tests at the end of other
      *  events.

@@ -46,6 +46,7 @@
 
 #include "mem/cache/cache.hh"
 
+#include <algorithm>
 #include <cassert>
 
 #include "base/compiler.hh"
@@ -62,13 +63,16 @@
 #include "mem/cache/write_queue_entry.hh"
 #include "mem/request.hh"
 #include "params/Cache.hh"
+#include "sim/unmodeled_memory_response.hh"
 
 namespace gem5
 {
 
 Cache::Cache(const CacheParams &p)
     : BaseCache(p, p.system->cacheLineSize()),
-      doFastWrites(true)
+      doFastWrites(true),
+      retireEmptyIfetchInvalidation(p.retire_empty_ifetch_invalidation),
+      stopOnUnmodeledResponse(p.stop_on_unmodeled_response)
 {
     assert(p.tags);
     assert(p.replacement_policy);
@@ -683,6 +687,52 @@ Cache::recvAtomic(PacketPtr pkt)
 /////////////////////////////////////////////////////
 
 
+bool
+Cache::canRetireEmptyIfetchInvalidation(
+        const MSHR &mshr, const Packet &response, const CacheBlk *blk,
+        const Packet &snoop) const
+{
+    return retireEmptyIfetchInvalidation &&
+        response.cmd == MemCmd::BadAddressError &&
+        response.req->isInstFetch() && !response.cacheResponding() &&
+        isReadOnly && !forwardSnoops && !blk && !mshr.isForward &&
+        !mshr.isPendingModified() && mshr.hasPostInvalidate() &&
+        snoop.cmd == MemCmd::ReadExReq &&
+        !snoop.req->isUncacheable() &&
+        snoop.matchAddr(response.getAddr(), response.isSecure());
+}
+
+void
+Cache::recvTimingResp(PacketPtr pkt)
+{
+    if (stopOnUnmodeledResponse && pkt->isResponse() && pkt->isError() &&
+        pkt->headerDelay == 0) {
+        const auto *mshr = dynamic_cast<const MSHR *>(pkt->senderState);
+        if (mshr && mshr->inService) {
+            const auto &targets = mshr->getActiveTargets();
+            const auto *blk = tags->findBlock(pkt->getAddr(), pkt->isSecure());
+            const bool unsupported = std::any_of(
+                targets.begin(), targets.end(), [&](const MSHR::Target &target) {
+                    return target.source == MSHR::Target::FromSnoop &&
+                        !canRetireEmptyIfetchInvalidation(
+                            *mshr, *pkt, blk, *target.pkt);
+                });
+            if (unsupported) {
+                // Leave the MSHR and its peer obligations in place. Only
+                // the incoming failed fill is owned by this callback.
+                warn("%s at tick %llu: unsupported fill response %s with "
+                     "a deferred snoop at %#llx\n", name(), curTick(),
+                     pkt->cmd.toString(), pkt->getAddr());
+                stopForUnmodeledMemoryResponse(UnmodeledMemoryResponse::Cache);
+                delete pkt;
+                return;
+            }
+        }
+    }
+
+    BaseCache::recvTimingResp(pkt);
+}
+
 void
 Cache::serviceMSHRTargets(MSHR *mshr, const PacketPtr pkt, CacheBlk *blk)
 {
@@ -901,7 +951,15 @@ Cache::serviceMSHRTargets(MSHR *mshr, const PacketPtr pkt, CacheBlk *blk)
             break;
 
           case MSHR::Target::FromSnoop:
-            // I don't believe that a snoop can be in an error state
+            // A failed instruction fill left this read-only leaf empty.
+            // With no pending ownership, MSHR::handleSnoop saved a private
+            // copy only to invalidate the incoming line. No reply was
+            // promised and there are no upper caches to invalidate.
+            if (canRetireEmptyIfetchInvalidation(*mshr, *pkt, blk,
+                                                  *tgt_pkt)) {
+                delete tgt_pkt;
+                break;
+            }
             assert(!is_error);
             // response to snoop request
             DPRINTF(Cache, "processing deferred snoop...\n");
