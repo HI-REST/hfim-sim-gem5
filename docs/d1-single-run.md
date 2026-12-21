@@ -880,7 +880,8 @@ the numbers above hold for both.
   response takes: behind the store the core runs on until an
   instruction waits or the response is back, which took 235 cycles in
   the draw traced above. The sequence measured here has two
-  instructions in between because its third one reads the value.
+  instructions in between because the third instruction after the
+  failed load reads the value.
 - The core has 40 physical address bits. gem5 does not cut an address
   above them, so `mtval` can hold a wider value than on the board.
 - An error response to a prefetch or to a store conditional still stops
