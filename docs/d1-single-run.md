@@ -408,7 +408,8 @@ precise:
   writes it and is not a memory access itself (the write-after-write
   stall of `aq_idu_id_ctrl.v`), or that flushes the pipeline when it
   retires (a CSR write, an xRET). Each of them waits in the core for
-  the response. If no such instruction comes, the trap is taken after
+  the response. (A store that reads it only as its data does not wait
+  in the core and does in the model: see Open points.) If no such instruction comes, the trap is taken after
   as many instructions as the response took cycles on the model's bus.
 - The address register an incrementing T-Head load writes back is not
   read data (`aq_lsu_ag.v`). An instruction that uses only that register
@@ -422,9 +423,11 @@ precise:
   the first address.
 - An interrupt taken first drops the pending fault.
 - A checkpoint holds the faults that are still pending, and the run
-  restored from it takes them as the first run would. Another CPU model
-  cannot take them: gem5 ends with a fatal when a switch away from
-  C906MinorCPU is asked for while one is pending.
+  restored from it takes them with the cause, address and saved PC of
+  the first run. Another CPU model cannot take them: gem5 ends with a
+  fatal when a switch away from C906MinorCPU is asked for while one is
+  pending, and when such a checkpoint is restored into a core that has
+  `executeC906BusError` off.
 - A store that gets an error response is dropped and the run goes on.
   The core does not look at the write response (`pad_biu_bresp` is
   unused in `aq_biu_write_channel.v`), and a store whose line could not
@@ -547,7 +550,8 @@ hfim-sim-gem5 23.8.0:
   go through the store buffer. `unmodeled_cache_response` is unchanged.
 - A checkpoint of C906MinorCPU holds the access faults still pending
   (`busFault*` in the thread section). A checkpoint without them
-  restores as before.
+  restores as before. One with them does not restore into a core
+  without the model: gem5 ends with a fatal.
 - A run without such an access is the same as on 23.7.0, tick for tick.
 - The generic MinorCPU, the other platforms and SE are unchanged.
 
@@ -776,10 +780,17 @@ the model.
   The loop behind the load ran 44 turns on OpenC906 and 57 on the
   model: the two buses take a different time to answer.
 - 23.7.0 stops the same program at its first failed load with status 86.
-- A two-stage golden that takes its checkpoint with two faults pending,
-  and one that takes it with one pending, write the same log after the
-  restore as the run without a checkpoint, and end at `fim_exit` with
-  `a0` = 0.
+- A two-stage golden that takes its checkpoint with two faults pending
+  (at `both_pending`), and one that takes it with one pending (at
+  `spin`), end at `fim_exit` with `a0` = 0. Their logs after the restore
+  are those of the run without a checkpoint in every trap. One number
+  differs, the loop turns before the last trap in the first of the two:
+  61 against 57. A restore changes the bus timing of what follows
+  (gem5's caches restore empty), and that count is the response time of
+  a read that comes later. With the checkpoint inside the loop, where
+  the response time is already known, it is 57 and 57.
+- The checkpoint with two faults pending, restored with
+  `executeC906BusError` off, ends gem5 with the fatal above.
 - The 19 other directed programs give the same `a0`, instruction count,
   tick and result as on 23.7.0.
 
@@ -826,7 +837,7 @@ the numbers above hold for both.
   answers an address nothing owns with an error, and after how many
   cycles, has no board measurement. The model's own bus timing sets how
   far a run gets when nothing waits for the value.
-- Five parts of the core's behaviour are simplified. The model waits at
+- Seven parts of the core's behaviour are simplified. The model waits at
   every instruction gem5 serializes after; the core does not flush for a
   CSR read or a T-Head SYNC and runs on behind them
   (`iui_inst_flush` in `aq_cp0_iui.v`). A return the core mispredicts
@@ -837,7 +848,26 @@ the numbers above hold for both.
   there. A load that crosses a line reads all ones in every byte when
   either part fails. A third load into a register that two failed reads
   have still to write stalls in the core (`aq_idu_id_ctrl.v`); the
-  model lets it retire.
+  model lets it retire. A store that only writes out the pending value
+  does not wait in the core: after `ld s1,0(s2); sd s1,8(s0);
+  addi s5,s5,1; addi s3,s1,1` with the first read failed, OpenC906 traps
+  behind the last instruction, and so it does with `th.sdia` in place
+  of `sd`. The model takes every source register as a reason to wait
+  and traps behind the store, two instructions earlier. A store whose
+  address is the pending value waits on both. The core retires the two
+  halves of a T-Head paired load one by one and can trap between them:
+  after a failed `lbu s1,0(s2)`, `th.ldd s3,s8,(s1),0,4` writes `s3`,
+  leaves `s8` and is itself the saved PC. The model takes a trap only
+  at the end of an instruction, so behind the whole pair, with both
+  registers written. Both were measured on the RTL after the validation
+  above and are not in `bus_error.S`. The model ran the two store
+  sequences and traps as said; it did not run the pair, whose address
+  (the all ones of the failed read) is no memory on the D1.
+- Where the trap lands decides nothing in an image without a trap
+  handler: the run goes to address 0 from either place and ends as a
+  timeout, as 28 of the 31 replayed draws above did. The result class
+  can differ from the core's only when `fim_exit` lies between the two
+  places, a few instructions apart for these simplifications.
 - The core has 40 physical address bits. gem5 does not cut an address
   above them, so `mtval` can hold a wider value than on the board.
 - An error response to a prefetch or to a store conditional still stops

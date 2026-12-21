@@ -12,6 +12,7 @@ import argparse
 import configparser
 import json
 from pathlib import Path
+import struct
 
 from verify_c906_timing import check
 
@@ -23,8 +24,9 @@ EXPECT = 64
 # mcause, mepc from fim_init, mtval, s1, s3, s8, s5.
 TRAP = 7
 # The two buses take a different time to answer. The read nobody waits
-# for must still trap after a number of instructions of the same order.
-WINDOW_FACTOR = 4
+# for must still trap within twice the loop turns of the other machine
+# (44 on OpenC906, 57 on the model, 61 after a restore).
+WINDOW_FACTOR = 2
 
 
 def require(condition, message):
@@ -43,6 +45,27 @@ def trap_log(wave):
     require(values[::2] == [TAG + i for i in range(len(values) // 2)],
             "a log entry of OpenC906 was lost or repeated")
     return values[1::2]
+
+
+def symbols(elf):
+    """The symbol values of a little endian ELF64 file, by name."""
+    data = elf.read_bytes()
+    require(data[:6] == b"\x7fELF\x02\x01", f"{elf.name} is not ELF64")
+    shoff = int.from_bytes(data[0x28:0x30], "little")
+    shentsize = int.from_bytes(data[0x3A:0x3C], "little")
+    shnum = int.from_bytes(data[0x3C:0x3E], "little")
+    sections = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize)
+                for i in range(shnum)]
+    found = {}
+    for section in sections:
+        if section[1] != 2:     # SHT_SYMTAB
+            continue
+        names = sections[section[6]][4]
+        for entry in range(section[4], section[4] + section[5], 24):
+            name, value = struct.unpack_from("<I4xQ", data, entry)
+            end = data.index(b"\0", names + name)
+            found[data[names + name:end].decode()] = value
+    return found
 
 
 def model_log(state):
@@ -93,8 +116,16 @@ def verify(m5out, rtl):
     require(model[:-TRAP] == table,
             "the log of the model is not the log of OpenC906")
     last = model[-TRAP:]
-    # The loop has two instructions; the trap follows either of them.
-    require(last[0] == window[0] and abs(last[1] - window[1]) <= 4 and
+    # The loop has two instructions, the one before `spin` and `spin`.
+    # The trap follows either of them and saves the address of the other.
+    where = symbols(rtl / "gem.elf")
+    require("spin" in where and "fim_init" in where,
+            "the program does not name its loop")
+    loop = {where["spin"] - where["fim_init"] - 4,
+            where["spin"] - where["fim_init"]}
+    require(window[1] in loop,
+            "the read nobody waits for did not trap in the loop on OpenC906")
+    require(last[0] == window[0] and last[1] in loop and
             last[2:6] == window[2:6],
             "the read nobody waits for trapped differently on the model")
     turns = last[6]

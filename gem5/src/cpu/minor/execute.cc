@@ -664,6 +664,11 @@ Execute::unserializeBusFaults(CheckpointIn &cp, ThreadID thread_id)
     if (!optParamIn(cp, "busFaults", count, false) || count == 0)
         return;
 
+    // A core without the model never takes them: stepBusFault is not
+    // called there, and the registers they stand for would keep all ones.
+    fatal_if(!c906BusError, "%s: the checkpoint holds %d pending bus "
+        "faults, which need executeC906BusError", name(), count);
+
     std::vector<Addr> addrs;
     std::vector<int> locked, own, ready, num_dests;
     std::vector<uint64_t> leads;
