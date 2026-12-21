@@ -10,9 +10,10 @@ HERE = Path(__file__).resolve().parent
 GEM5_SRC = HERE.parents[2] / "gem5" / "src"
 
 
-def method(source, name):
+def method(source, name, arguments=""):
     lines = source.splitlines(keepends=True)
-    start, = (i for i, line in enumerate(lines) if line.startswith(name + "("))
+    start, = (i for i, line in enumerate(lines)
+              if line.startswith(name + "(" + arguments))
     end = next(i for i in range(start, len(lines)) if lines[i] == "}\n")
     return "".join(lines[start - 1:end + 1])
 
@@ -27,6 +28,9 @@ def main():
         "LSQ::recvReqRetry",
         "LSQ::recvTimingResp",
     )]
+    covers = "LSQ::LSQRequest::containsAddrRangeOf"
+    sources += [method(source, covers, "\n"),
+                method(source, covers, "LSQRequestPtr")]
     with tempfile.TemporaryDirectory() as work:
         scratch = Path(work)
         (scratch / "unmodeled_queue_methods.inc").write_text(

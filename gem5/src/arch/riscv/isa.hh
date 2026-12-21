@@ -86,6 +86,7 @@ class ISA : public BaseISA
 
     void clear() override;
     Fault newInstructionAccessFault(Addr vaddr) const override;
+    Fault newDataAccessFault(Addr addr, bool locked) const override;
 
     PCStateBase*
     newPCState(Addr new_inst_addr=0) const override

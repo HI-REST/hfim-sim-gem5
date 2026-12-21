@@ -31,6 +31,13 @@ namespace minor
 {
 
 constexpr int NoFault = 0;
+using Addr = uint64_t;
+using Cycles = uint64_t;
+constexpr Addr MaxAddr = ~Addr(0);
+enum AddrRangeCoverage
+{
+    PartialAddrRangeCoverage, FullAddrRangeCoverage, NoAddrRangeCoverage,
+};
 #define DPRINTF(...) ((void)0)
 #define DPRINTFS(...) ((void)0)
 #define panic(...) throw std::logic_error("queue invariant failed")
@@ -47,7 +54,9 @@ struct Request
     unsigned addr;
     unsigned size;
     unsigned getVaddr() const { return addr; }
+    unsigned getPaddr() const { return addr; }
     unsigned getSize() const { return size; }
+    bool isMasked() const { return false; }
 };
 struct Packet
 {
@@ -58,6 +67,7 @@ struct Packet
     std::array<uint8_t, 4> bytes{};
 
     bool isError() const { return error; }
+    Addr getAddr() const { return req->addr; }
     bool needsResponse() const { return !response && !error; }
     void makeResponse() { response = true; }
     void copyError(const Packet *other) { error = other->error; }
@@ -80,6 +90,7 @@ template<typename T> T safe_cast(T ptr) { return ptr; }
 
 struct LSQRequest
 {
+    using LSQRequestPtr = LSQRequest *;
     enum State {
         InTranslation, Translated, Failed, Complete, RequestIssuing,
         RequestNeedsRetry, StoreBufferIssuing, StoreBufferNeedsRetry,
@@ -91,6 +102,9 @@ struct LSQRequest
     Request *request;
     bool skipped = false;
     bool isLoad = true;
+    Addr errorAddr = MaxAddr;
+    Cycles errorAt = 0;
+    bool lostFragment = false;
 
     LSQRequest(Packet *p, Inst *i, Request *req)
         : packet(p), inst(i), request(req) {}
@@ -103,15 +117,20 @@ struct LSQRequest
     bool isComplete() const { return state == Complete; }
     bool skippedMemAccess() const { return skipped; }
     bool isBarrier() const { return false; }
+    static AddrRangeCoverage containsAddrRangeOf(Addr req1_addr,
+        unsigned int req1_size, Addr req2_addr, unsigned int req2_size);
+    AddrRangeCoverage containsAddrRangeOf(LSQRequestPtr other_request);
 };
 
 struct LSQ
 {
     using LSQRequest = minor::LSQRequest;
     using LSQRequestPtr = LSQRequest *;
+    using AddrRangeCoverage = minor::AddrRangeCoverage;
     enum State { MemoryRunning, MemoryNeedsRetry };
     bool preserveErrors = true;
     bool stopOnUnmodeledResponse = true;
+    bool dropFailedStores = false;
     State state = MemoryRunning;
     unsigned numAccessesInMemorySystem = 0;
     unsigned sendAttempts = 0;
@@ -128,7 +147,9 @@ struct LSQ
     } storeBuffer;
     struct CPU {
         unsigned wakeups = 0;
+        Cycles cycle = 40;
         void wakeupOnEvent(int) { ++wakeups; }
+        Cycles curCycle() const { return cycle; }
     } cpu;
 
     struct SplitDataRequest : LSQRequest
@@ -228,11 +249,13 @@ runQueueChecks()
         auto &lsq = op.lsq;
         lsq.requests.push_back(&op.request);
         op.receive(true);
+        assert(op.request.errorAddr == 64);
         lsq.tryToSendToTransfers(&op.request);
         assert(lsq.sendAttempts == 0);
         assert(lsq.requests.empty() && lsq.transfers.size() == 1);
         assert(!op.request.isComplete() && lsq.numAccessesInMemorySystem == 1);
         op.receive(false, 0x7d);
+        assert(op.request.errorAddr == 64);
         assert(op.request.isComplete() && op.packet.isError());
         assert(op.packet.bytes[1] == 0);
         assert(op.request.numRetiredFragments == 2);
@@ -273,6 +296,57 @@ runQueueChecks()
         assert(stopCode == 86 && stopCause ==
             "FIM_SIMULATOR_STOP_V1 unmodeled_store_response");
     }
+    stopCode = 0;
+    {
+        // A core that ignores the write response: both parts of a
+        // line-crossing store are written, whichever of them fails.
+        Operation op(2, 2, LSQRequest::StoreBufferIssuing);
+        auto &lsq = op.lsq;
+        lsq.dropFailedStores = true;
+        op.request.isLoad = false;
+        // A load of its range is answered from the store buffer only
+        // while the store holds every byte.
+        Request inside{65, 1};
+        Request beside{80, 1};
+        Packet load_packet{&inside};
+        LSQ::SplitDataRequest load(lsq, &load_packet, &op.inst, &inside, 1);
+        assert(op.request.containsAddrRangeOf(&load) ==
+            FullAddrRangeCoverage);
+        op.receive(true);
+        assert(!op.request.skipped && !op.request.isComplete());
+        assert(lsq.storeBuffer.removed == 0);
+        assert(op.request.lostFragment);
+        assert(op.request.containsAddrRangeOf(&load) ==
+            PartialAddrRangeCoverage);
+        load.request = &beside;
+        assert(op.request.containsAddrRangeOf(&load) == NoAddrRangeCoverage);
+        op.receive(false);
+        assert(op.request.isComplete() && !op.packet.isError());
+        assert(lsq.storeBuffer.removed == 1);
+        assert(lsq.numAccessesInMemorySystem == 0 && stopCode == 0);
+    }
+    {
+        // The second part has not been sent when the first one fails:
+        // the request stays in the buffer to send it.
+        Operation op(1, 2, LSQRequest::StoreBufferIssuing);
+        auto &lsq = op.lsq;
+        lsq.dropFailedStores = true;
+        op.request.isLoad = false;
+        op.receive(true);
+        assert(!op.request.skipped && !op.request.isComplete());
+        assert(!op.request.sentAllPackets() && lsq.storeBuffer.removed == 0);
+        assert(lsq.numAccessesInMemorySystem == 0 && stopCode == 0);
+    }
+    {
+        // A failed read keeps its error for Execute in the same mode.
+        Operation op(1, 1, LSQRequest::RequestIssuing);
+        op.lsq.dropFailedStores = true;
+        op.receive(true);
+        assert(op.request.isComplete() && op.packet.isError());
+        assert(op.request.errorAddr == 64 && stopCode == 0);
+        // The cycle of the error response is what the late trap counts.
+        assert(op.request.errorAt == 40 && !op.request.lostFragment);
+    }
 }
 
 } // namespace minor
@@ -295,5 +369,5 @@ main()
     }
     std::cerr.rdbuf(old);
     std::cout << diagnostics.str();
-    std::cout << "Five LSQ cases and three terminal reasons passed\n";
+    std::cout << "Eight LSQ cases and three terminal reasons passed\n";
 }

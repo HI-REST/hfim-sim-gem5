@@ -45,6 +45,7 @@
 #ifndef __CPU_MINOR_EXECUTE_HH__
 #define __CPU_MINOR_EXECUTE_HH__
 
+#include <deque>
 #include <vector>
 
 #include "base/named.hh"
@@ -55,6 +56,7 @@
 #include "cpu/minor/lsq.hh"
 #include "cpu/minor/pipe_data.hh"
 #include "cpu/minor/scoreboard.hh"
+#include "cpu/reg_class.hh"
 
 namespace gem5
 {
@@ -120,6 +122,11 @@ class Execute : public Named
     /** Overlap scalar address generation with a preceding result. */
     const bool forwardToAG;
 
+    /** A data read that fails gives all ones, and its access fault is
+     *  taken later, where the core has got to by the time the response
+     *  is back (OpenC906 aq_lsu_lfb, aq_lsu_dc, aq_rtu_retire). */
+    const bool c906BusError;
+
     /** Redirect from a conditional branch in the LSU dependency entry. */
     BranchData pendingRedirect;
 
@@ -182,7 +189,8 @@ class Execute : public Named
             instsBeingCommitted(other.instsBeingCommitted),
             streamSeqNum(other.streamSeqNum),
             lastPredictionSeqNum(other.lastPredictionSeqNum),
-            drainState(other.drainState)
+            drainState(other.drainState),
+            busFaults(other.busFaults)
         { }
 
         /** In-order instructions either in FUs or the LSQ */
@@ -217,6 +225,36 @@ class Execute : public Named
 
         /** State progression for draining NotDraining -> ... -> DrainAllInsts */
         DrainState drainState;
+
+        /** The access fault of a data read that failed, until it is
+         *  taken. The core retires the load before the response is back
+         *  and runs on, so the trap is not at the load. */
+        struct BusFault
+        {
+            Fault fault;
+
+            /** What the fault is made of, for a checkpoint */
+            Addr addr;
+            bool locked;
+
+            /** What the read wrote from memory. An instruction that
+             *  reads one of these, or writes one and is not a memory
+             *  access itself, waits for the response in the core. */
+            std::vector<RegId> dests;
+
+            /** Later instructions the core retires before the response
+             *  is back, at one a cycle */
+            Cycles lead;
+
+            /** Raised by the instruction that is still in commit */
+            bool own;
+
+            /** The trap follows the instruction in commit */
+            bool ready;
+        };
+
+        /** In the order of the reads. The front one traps first. */
+        std::deque<BusFault> busFaults;
     };
 
     std::vector<ExecuteThreadInfo> executeInfo;
@@ -324,6 +362,28 @@ class Execute : public Named
     bool commit(ThreadID thread_id, bool only_commit_microops, bool discard,
         BranchData &branch);
 
+    /** Note the access fault of a read that got an error response */
+    void raiseBusFault(ThreadID thread_id, MinorDynInstPtr inst,
+        LSQ::LSQRequestPtr response);
+
+    /** The fault to take where an instruction faults by itself: the
+     *  oldest pending bus fault takes its place, at the same PC. */
+    Fault faultToTake(ThreadID thread_id, const Fault &fault);
+
+    /** An instruction or micro-op has retired without a fault: move the
+     *  pending bus faults on. Returns the oldest one once its trap
+     *  belongs after this instruction. */
+    Fault stepBusFault(ThreadID thread_id, MinorDynInstPtr inst);
+
+  public:
+    /** The pending bus faults of a thread go into its checkpoint */
+    void serializeBusFaults(CheckpointOut &cp, ThreadID thread_id) const;
+    void unserializeBusFaults(CheckpointIn &cp, ThreadID thread_id);
+
+    /** A read of any thread failed and its trap is not taken yet */
+    bool hasBusFaults() const;
+
+  protected:
     /** Set the drain state (with useful debugging messages) */
     void setDrainState(ThreadID thread_id, DrainState state);
 

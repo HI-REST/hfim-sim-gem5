@@ -445,6 +445,10 @@ def _c906_pipeline(cpu):
     cpu.executeLSQRequestsQueueSize = 4
     cpu.executeLSQPreserveErrors = True
     cpu.executeStopOnUnmodeledMemoryResponse = True
+    # A data read that fails gives all ones and traps late, a buffered
+    # store that fails is dropped (aq_lsu_lfb, aq_lsu_dc, aq_rtu_retire,
+    # aq_biu_write_channel). What is left stops the run as above.
+    cpu.executeC906BusError = True
     # Eight independent line fills in aq_lsu_lfb. Keep the four-entry
     # request queue and store buffer separate from outstanding transfers.
     cpu.executeLSQTransfersQueueSize = 8

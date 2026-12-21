@@ -89,7 +89,8 @@ FS23_DEFAULT = ["--cpu-type=MinorCPU", "--cpu-clock=1008MHz"]
 def _error_fields(cached):
     fields = [("system.cpu", "fetch1RaiseAccessFault"),
               ("system.cpu", "executeLSQPreserveErrors"),
-              ("system.cpu", "executeStopOnUnmodeledMemoryResponse")]
+              ("system.cpu", "executeStopOnUnmodeledMemoryResponse"),
+              ("system.cpu", "executeC906BusError")]
     if cached:
         fields.extend((
             ("system.cpu.icache", "retire_empty_ifetch_invalidation"),

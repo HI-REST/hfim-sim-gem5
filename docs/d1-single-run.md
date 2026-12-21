@@ -20,6 +20,14 @@ cache cannot retire, stop gem5 with exit status 86, which hfim 1.19.4 leaves out
 C906MinorCPU therefore differ from 23.6.0: measure both L1 targets afresh
 and keep earlier results separate.
 
+hfim-sim-gem5 23.8.0 models the data side of that on C906MinorCPU, as
+the OpenC906 RTL does it ([Verdicts](#verdicts)). A read that gets an
+error response gives all ones and traps late with the load access
+fault. A store that gets one is dropped. The runs that 23.7.0 stopped
+for these two reasons now run on and get an outcome. Every other row is
+unchanged, so 23.7.0 results stay valid for the rows that were not
+left out.
+
 ## What this is for
 
 A single-run image runs the protected kernel once and prints nothing:
@@ -357,7 +365,7 @@ Consequences:
 | wall-clock timeout (`timeout: auto`) | timeout |
 | `--stop-after-lines` before fim_exit (printed `max_uart_lines`; the scripts refuse the two flags together) | timeout |
 | any other end before fim_exit (printed `abort (<cause>)`) | crash |
-| C906MinorCPU, exit status 86 and one `FIM_SIMULATOR_STOP_V1 unmodeled_data_response`, `unmodeled_store_response` or `unmodeled_cache_response` line (a load or store nothing answers, or an L1 fill that fails with a snoop the cache cannot retire) | infrastructure_failure (hfim 1.19.4) |
+| C906MinorCPU, exit status 86 and one `FIM_SIMULATOR_STOP_V1 unmodeled_data_response`, `unmodeled_store_response` or `unmodeled_cache_response` line (an error response the model has no rule for: a prefetch, a store conditional, or an L1 fill that fails with a snoop the cache cannot retire; in 23.7.0 every load and store nothing answers) | infrastructure_failure (hfim 1.19.4) |
 | generic MinorCPU, `fatal: Received error response packet` or the cache assertion `!is_error` (an access nothing answers) | infrastructure_failure (hfim 1.19.4), timeout in an earlier core |
 | any other gem5 fatal, panic or failed assertion | infrastructure_failure (hfim 1.19.4), crash in an earlier core |
 | a timeout before the fault was written (no injection report) | infrastructure_failure |
@@ -378,16 +386,68 @@ answers too. Before, it ran the bytes of the error reply as instructions,
 which are not memory contents, and the same run could end differently
 when repeated.
 
-A load or store to an address nothing answers is an access fault on the
-board. MinorCPU does not model it: the generic core ends gem5 with a
-fatal, and a store already in the store buffer was dropped. On
-C906MinorCPU, since 23.7.0, a load or a store that gets an error
-response stops gem5 through an exit event. So does an L1 fill whose error
-response meets a deferred snoop the cache cannot retire. Any other failed
-fill goes back to the core as the error of its fetch, load or store. gem5 writes one line,
-`FIM_SIMULATOR_STOP_V1` and the reason, to stderr, dumps its stats and
-exits with status 86. hfim 1.19.4 records that row as
-`infrastructure_failure`, outside the outcome rates and the sampling
+A load or store to an address nothing answers gets an error response
+from the bus. The generic MinorCPU does not model it: it ends gem5 with
+a fatal, and a store already in the store buffer was dropped.
+
+C906MinorCPU, since 23.8.0, does what the OpenC906 core does
+(`executeC906BusError`, off for every other CPU). The core has retired
+a load before its data is back, so the fault of a failed read is not
+precise:
+
+- The read gives all ones in place of the data, extended as the load
+  extends it (`lfb_dc_data` in `aq_lsu_lfb.v`). The line is not kept, so
+  the next access to it fails again.
+- The trap has cause 5 (load access fault), or 7 for LR and AMO, and
+  `mtval` holds the physical address of the access (`aq_lsu_dc.v`,
+  `aq_rtu_retire.v`). `mepc` is the instruction after the last one that
+  retired, so no instruction is skipped or run twice when the handler
+  returns.
+- The core runs on behind the failed read. The trap is taken after the
+  first later instruction that reads the register the load wrote, that
+  writes it and is not a memory access itself (the write-after-write
+  stall of `aq_idu_id_ctrl.v`), or that flushes the pipeline when it
+  retires (a CSR write, an xRET). Each of them waits in the core for
+  the response. (A store that reads it only as its data does not wait
+  in the core and does in the model: see Open points.) If no such instruction comes, the trap is taken after
+  as many instructions as the response took cycles on the model's bus.
+- The address register an incrementing T-Head load writes back is not
+  read data (`aq_lsu_ag.v`). An instruction that uses only that register
+  does not wait.
+- An instruction that traps by itself gives its PC to the bus fault:
+  cause and `mtval` are those of the failed read.
+- A second failed read gets its own trap, after the first instruction
+  of the first handler. The two halves of a T-Head paired load are two
+  reads. When the awaited value is that of the second read, both
+  responses are back before anything retires and there is one trap with
+  the first address.
+- An interrupt taken first drops the pending fault.
+- A checkpoint holds the faults that are still pending, and the run
+  restored from it takes them with the cause, address and saved PC of
+  the first run. Another CPU model cannot take them: gem5 ends with a
+  fatal when a switch away from C906MinorCPU is asked for while one is
+  pending, and when such a checkpoint is restored into a MinorCPU that
+  has `executeC906BusError` off. The other CPU models of gem5 (the
+  simple ones, O3) do not read these fields: restored there, the
+  pending faults are lost without a message.
+- A store that gets an error response is dropped and the run goes on.
+  The core does not look at the write response (`pad_biu_bresp` is
+  unused in `aq_biu_write_channel.v`), and a store whose line could not
+  be read goes to the bus (`aq_lsu_stb_entry.v`). Each part of a store
+  that crosses a line is its own write. Once a part is dropped the
+  store buffer no longer answers a load from that store: the load waits
+  until the store has left and goes to the bus itself.
+
+`timing/bus_error.S` checks these rules on the RTL and on the model
+([Validation of 23.8.0](#validation-of-2380-21-dec-2026)).
+
+What has no such rule still stops gem5 through an exit event, as in
+23.7.0: an error response to a prefetch or to a store that does not go
+through the store buffer (a store conditional), and an L1 fill whose
+error response meets a deferred snoop the cache cannot retire. gem5
+writes one line, `FIM_SIMULATOR_STOP_V1` and the reason, to stderr,
+dumps its stats and exits with status 86. hfim 1.19.4 records that row
+as `infrastructure_failure`, outside the outcome rates and the sampling
 count, because the guest outcome is not known. An earlier core counted
 MinorCPU's fatal as a timeout. Report the excluded share next to the
 rates: it is not random, since only a fault that sends an access astray
@@ -477,6 +537,26 @@ Each cache is its own campaign and stops on its own; `hfim sampling
 combine` reads each one's results as for a QEMU zone.
 
 ## Changes
+
+hfim-sim-gem5 23.8.0:
+
+- C906MinorCPU on the D1 board: a load, LR or AMO that gets an error
+  response reads all ones and raises the load (cause 5) or store
+  (cause 7) access fault late, where the OpenC906 core takes it
+  (`executeC906BusError`, off for every other CPU). In 23.7.0 it
+  stopped gem5 as `unmodeled_data_response`.
+- C906MinorCPU on the D1 board: a store in the store buffer that gets
+  an error response is dropped and the run goes on. In 23.7.0 it
+  stopped gem5 as `unmodeled_store_response`.
+- The two reasons remain for a prefetch and for a store that does not
+  go through the store buffer. `unmodeled_cache_response` is unchanged.
+- A checkpoint of C906MinorCPU holds the access faults still pending
+  (`busFault*` in the thread section). A checkpoint without them
+  restores as before. One with them does not restore into a MinorCPU
+  without the model: gem5 ends with a fatal. Another CPU model does not
+  read them.
+- A run without such an access is the same as on 23.7.0, tick for tick.
+- The generic MinorCPU, the other platforms and SE are unchanged.
 
 hfim-sim-gem5 23.7.0:
 
@@ -687,11 +767,127 @@ prefix and golden matched the 23.6.0 campaigns.
   unanswered fetch on 23.6.0 ended differently from their first run. The
   8 draws run twice on 23.7.0 gave the same result both times.
 
+## Validation of 23.8.0 (21 Dec 2026)
+
+The rules of the bus error model were read from the public OpenC906 RTL
+and then measured on it. `timing/bus_error.S` ran on the RTL (commit
+b0c06eb, iverilog 11) with the error slave of its testbench forced to
+answer every read and write with an error (`timing/bus_error.v`), and on
+the model.
+
+- OpenC906 ends the program with `TEST PASS`. The model ends it at
+  `fim_exit` with `a0` = 0. In the 25 compared cases the log the model
+  wrote is the log of OpenC906: cause, saved PC, `mtval` and the
+  registers the handler sees, for every trap.
+- In the case where nothing reads the value, both take the same trap.
+  The loop behind the load ran 44 turns on OpenC906 and 57 on the
+  model: the two buses take a different time to answer.
+- 23.7.0 stops the same program at its first failed load with status 86.
+- A two-stage golden that takes its checkpoint with two faults pending
+  (at `both_pending`), and one that takes it with one pending (at
+  `spin`), end at `fim_exit` with `a0` = 0. Their logs after the restore
+  are those of the run without a checkpoint in every trap. One number
+  differs, the loop turns before the last trap in the first of the two:
+  61 against 57. A restore changes the bus timing of what follows
+  (gem5's caches restore empty), and that count is the response time of
+  a read that comes later. With the checkpoint inside the loop, where
+  the response time is already known, it is 57 and 57.
+- The checkpoint with two faults pending, restored with
+  `executeC906BusError` off, ends gem5 with the fatal above.
+- The 19 other directed programs give the same `a0`, instruction count,
+  tick and result as on 23.7.0.
+
+The five seeded prefixes of the 23.7.0 validation (1,300 draws) were run
+again through the campaign server with hfim 1.19.4. Every fault list
+prefix and golden matched.
+
+- All 1,245 draws that 23.7.0 ran to an end gave the same outcome, exit
+  code and injection report.
+- None of the 1,300 draws stopped with status 86, and no run ended gem5
+  with a fatal, a panic or a failed assertion. No row is left out.
+- The 31 draws that had stopped at a failed load: 28 timeouts (the trap
+  goes to address 0, as above) and 3 latent_clean.
+- The 24 draws that had stopped at a failed store: 9 detected, 9
+  latent_clean, 3 sdc and 3 timeouts.
+
+| Prefix | Draws | Same as 23.7.0 | Failed load | Failed store |
+|--------|-------|----------------|-------------|--------------|
+| ASPIS mmult 64 EDDI+RASM, L1I | 300 | 283 of 283 | 11 timeout, 3 latent_clean | 2 detected, 1 sdc |
+| COAST mmult 64 DWR+CFCSS, L1I | 200 | 193 of 193 | 3 timeout | 3 latent_clean, 1 sdc |
+| COAST quicksort 4096 DWR+CFCSS, L1D | 200 | 198 of 198 | 1 timeout | 1 detected |
+| COAST quicksort 4096 DWR+CFCSS, L1I | 300 | 286 of 286 | 6 timeout | 6 detected, 1 sdc, 1 timeout |
+| HLH mmult 64 TMR, L1I | 300 | 285 of 285 | 7 timeout | 6 latent_clean, 2 timeout |
+
+The 3 latent_clean rows after a failed load are three faults in one
+line of code that runs just before `fim_exit`. One was run again with
+the execute trace on, on the first build below: the load failed 25
+instructions and 136 cycles before `fim_exit`, its response had taken
+235 cycles, and no instruction read the value. The run reached
+`fim_exit` with the fault still pending. The other two fail later in
+the same code.
+
+The replays ran twice. The first build had the model without the write
+stall, the address register rule, the checkpoint of pending faults and
+the rule for a store that lost a part; it also counted the cycles up to
+the commit of the load. The second build has the model as described
+here. All 1,300 rows of the second run equal those of the first, and
+the numbers above hold for both.
+
 ## Open points
 
-- C906MinorCPU does not model the access fault of a load or a store that
-  nothing answers. Those rows are left out, 3.5 % to 5.7 % of the L1I
-  draws validated above.
+- The late trap of a failed read follows the public OpenC906 RTL, with
+  the error response forced in its testbench. Whether the bus of the D1
+  answers an address nothing owns with an error, and after how many
+  cycles, has no board measurement. The model's own bus timing sets how
+  far a run gets when nothing waits for the value.
+- Seven parts of the core's behaviour are simplified. The model waits at
+  every instruction gem5 serializes after; the core does not flush for a
+  CSR read or a T-Head SYNC and runs on behind them
+  (`iui_inst_flush` in `aq_cp0_iui.v`). A return the core mispredicts
+  also waits for the response; the model has another predictor and lets
+  the cycle count decide. A second failed read traps after the first
+  instruction of the first handler, as on the RTL platform when the two
+  reads are adjacent; reads further apart trap later in the handler
+  there. A load that crosses a line reads all ones in every byte when
+  either part fails. A third load into a register that two failed reads
+  have still to write stalls in the core (`aq_idu_id_ctrl.v`); the
+  model lets it retire. A store that only writes out the pending value
+  does not wait in the core: after `ld s1,0(s2); sd s1,8(s0);
+  addi s5,s5,1; addi s3,s1,1` with the first read failed, OpenC906 traps
+  behind the last instruction, and so it does with `th.sdia` in place
+  of `sd`. The model takes every source register as a reason to wait
+  and traps behind the store, two instructions earlier. A store whose
+  address is the pending value waits on both. The core retires the two
+  halves of a T-Head paired load one by one and can trap between them:
+  after a failed `lbu s1,0(s2)`, `th.ldd s3,s8,(s1),0,4` writes `s3`,
+  leaves `s8` and is itself the saved PC. The model takes a trap only
+  at the end of an instruction, so behind the whole pair, with both
+  registers written. Both were measured on the RTL after the validation
+  above and are not in `bus_error.S`. The model ran the two store
+  sequences and traps as said. It ran the pair sequence too, but shows
+  nothing about it: the address the pair reads (the all ones of the
+  failed read) is no memory on the D1, so the two reads of the pair
+  fail as well. A pair that reads memory behind a pending base
+  register could not be built for the D1 map.
+- Where the trap lands decides nothing in an image without a trap
+  handler, as long as the run does not end in between: it goes to
+  address 0 from either place and ends as a timeout, as 28 of the 31
+  replayed draws above did. The result class differs from the core's
+  when `fim_exit` lies between the two places: the core gets there and
+  the run has the class of its result, the model has trapped and
+  reports a timeout. For the pair the two places are one half of an
+  instruction apart. For the store they can be as far apart as the
+  response takes: behind the store the core runs on until an
+  instruction waits or the response is back, which took 235 cycles in
+  the draw traced above. The sequence measured here has two
+  instructions in between because its third one reads the value.
+- The core has 40 physical address bits. gem5 does not cut an address
+  above them, so `mtval` can hold a wider value than on the board.
+- An error response to a prefetch or to a store conditional still stops
+  the run with status 86.
+- A bus fault still pending when the run reaches `fim_exit` is not
+  taken: the run is judged there, with the result it has. On the board
+  the trap would follow, after the result was written.
 - A page-table walk that reads an address nothing answers is not covered
   by the stop. The walker does not take the error response and gem5 ends
   on a TLB assertion, as in 23.6.0. It needs a guest that has turned

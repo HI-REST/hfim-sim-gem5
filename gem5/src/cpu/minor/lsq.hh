@@ -75,6 +75,10 @@ class LSQ : public Named
     const bool preserveErrors;
     const bool stopOnUnmodeledResponse;
 
+    /** Retire a buffered store that got an error response, as a core
+     *  that ignores the write response does. */
+    const bool dropFailedStores;
+
   protected:
     /** State of memory access for head access. */
     enum MemoryState
@@ -162,6 +166,21 @@ class LSQ : public Named
          *  stream sequence number, in a fault shadow) that this
          *  request did not perform a memory transfer */
         bool skipped;
+
+        /** Physical address of the first transfer that came back with
+         *  an error response, MaxAddr while there is none */
+        Addr errorAddr = MaxAddr;
+
+        /** Cycle in which Execute gave this request to the queue */
+        Cycles requestedAt = Cycles(0);
+
+        /** Cycle in which the first error response came back, 0 while
+         *  there is none */
+        Cycles errorAt = Cycles(0);
+
+        /** A part of this store got an error response and was dropped.
+         *  The store no longer holds every byte of its range. */
+        bool lostFragment = false;
 
         /** This in an access other than a normal cacheable load
          *  that's visited the memory system */
@@ -660,7 +679,7 @@ class LSQ : public Named
         unsigned int requests_queue_size, unsigned int transfers_queue_size,
         unsigned int store_buffer_size,
         unsigned int store_buffer_cycle_store_limit, bool preserve_errors,
-        bool stop_on_unmodeled_response);
+        bool stop_on_unmodeled_response, bool drop_failed_stores);
 
     virtual ~LSQ();
 

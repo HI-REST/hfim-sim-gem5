@@ -171,6 +171,7 @@ class StaticInst : public RefCounted, public StaticInstFlags
     bool isSerializeBefore() const { return flags[IsSerializeBefore]; }
     bool isSerializeAfter() const { return flags[IsSerializeAfter]; }
     bool isSquashAfter() const { return flags[IsSquashAfter]; }
+    bool isBaseUpdate() const { return flags[IsBaseUpdate]; }
     bool
     isFullMemBarrier() const
     {

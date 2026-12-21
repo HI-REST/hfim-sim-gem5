@@ -117,12 +117,14 @@ void
 MinorCPU::serializeThread(CheckpointOut &cp, ThreadID thread_id) const
 {
     threads[thread_id]->serialize(cp);
+    pipeline->serializeBusFaults(cp, thread_id);
 }
 
 void
 MinorCPU::unserializeThread(CheckpointIn &cp, ThreadID thread_id)
 {
     threads[thread_id]->unserialize(cp);
+    pipeline->unserializeBusFaults(cp, thread_id);
 }
 
 void
@@ -234,6 +236,10 @@ MinorCPU::switchOut()
     DPRINTF(MinorCPU, "MinorCPU switchOut\n");
 
     assert(!switchedOut());
+    // The trap of a read that failed is still to come, and only this
+    // CPU model can take it.
+    fatal_if(pipeline->hasBusFaults(), "%s: cannot switch to another CPU"
+        " while the access fault of a failed read is pending", name());
     BaseCPU::switchOut();
 
     /* Check that the CPU is drained? */

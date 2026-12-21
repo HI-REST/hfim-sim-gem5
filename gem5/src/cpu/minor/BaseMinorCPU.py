@@ -423,6 +423,13 @@ class BaseMinorCPU(BaseCPU):
     executeStopOnUnmodeledMemoryResponse = Param.Bool(
         False, "Stop simulation on data responses that cannot be modeled"
     )
+    executeC906BusError = Param.Bool(
+        False, "React to a data bus error as the OpenC906 LSU does: a "
+        "failed read gives all ones and its access fault is taken after "
+        "the first later instruction that reads the value, or after as "
+        "many instructions as the read took cycles; a failed buffered "
+        "store is dropped"
+    )
     executeLSQPreserveErrors = Param.Bool(
         False, "Preserve failed split requests during retry and stop on "
         "failed buffered stores"
