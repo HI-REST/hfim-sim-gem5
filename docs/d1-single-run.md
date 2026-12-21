@@ -426,8 +426,10 @@ precise:
   restored from it takes them with the cause, address and saved PC of
   the first run. Another CPU model cannot take them: gem5 ends with a
   fatal when a switch away from C906MinorCPU is asked for while one is
-  pending, and when such a checkpoint is restored into a core that has
-  `executeC906BusError` off.
+  pending, and when such a checkpoint is restored into a MinorCPU that
+  has `executeC906BusError` off. The other CPU models of gem5 (the
+  simple ones, O3) do not read these fields: restored there, the
+  pending faults are lost without a message.
 - A store that gets an error response is dropped and the run goes on.
   The core does not look at the write response (`pad_biu_bresp` is
   unused in `aq_biu_write_channel.v`), and a store whose line could not
@@ -550,8 +552,9 @@ hfim-sim-gem5 23.8.0:
   go through the store buffer. `unmodeled_cache_response` is unchanged.
 - A checkpoint of C906MinorCPU holds the access faults still pending
   (`busFault*` in the thread section). A checkpoint without them
-  restores as before. One with them does not restore into a core
-  without the model: gem5 ends with a fatal.
+  restores as before. One with them does not restore into a MinorCPU
+  without the model: gem5 ends with a fatal. Another CPU model does not
+  read them.
 - A run without such an access is the same as on 23.7.0, tick for tick.
 - The generic MinorCPU, the other platforms and SE are unchanged.
 
@@ -861,13 +864,23 @@ the numbers above hold for both.
   at the end of an instruction, so behind the whole pair, with both
   registers written. Both were measured on the RTL after the validation
   above and are not in `bus_error.S`. The model ran the two store
-  sequences and traps as said; it did not run the pair, whose address
-  (the all ones of the failed read) is no memory on the D1.
+  sequences and traps as said. It ran the pair sequence too, but shows
+  nothing about it: the address the pair reads (the all ones of the
+  failed read) is no memory on the D1, so the two reads of the pair
+  fail as well. A pair that reads memory behind a pending base
+  register could not be built for the D1 map.
 - Where the trap lands decides nothing in an image without a trap
-  handler: the run goes to address 0 from either place and ends as a
-  timeout, as 28 of the 31 replayed draws above did. The result class
-  can differ from the core's only when `fim_exit` lies between the two
-  places, a few instructions apart for these simplifications.
+  handler, as long as the run does not end in between: it goes to
+  address 0 from either place and ends as a timeout, as 28 of the 31
+  replayed draws above did. The result class differs from the core's
+  when `fim_exit` lies between the two places: the core gets there and
+  the run has the class of its result, the model has trapped and
+  reports a timeout. For the pair the two places are one half of an
+  instruction apart. For the store they can be as far apart as the
+  response takes: behind the store the core runs on until an
+  instruction waits or the response is back, which took 235 cycles in
+  the draw traced above. The sequence measured here has two
+  instructions in between because its third one reads the value.
 - The core has 40 physical address bits. gem5 does not cut an address
   above them, so `mtval` can hold a wider value than on the board.
 - An error response to a prefetch or to a store conditional still stops
