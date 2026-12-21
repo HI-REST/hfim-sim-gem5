@@ -747,6 +747,60 @@ prefix and golden matched the 23.6.0 campaigns.
   unanswered fetch on 23.6.0 ended differently from their first run. The
   8 draws run twice on 23.7.0 gave the same result both times.
 
+## Validation of 23.8.0 (21 Dec 2026)
+
+The rules of the bus error model were read from the public OpenC906 RTL
+and then measured on it. `timing/bus_error.S` ran on the RTL (commit
+b0c06eb, iverilog 11) with the error slave of its testbench forced to
+answer every read and write with an error (`timing/bus_error.v`), and on
+the model.
+
+- OpenC906 ends the program with `TEST PASS`. The model ends it at
+  `fim_exit` with `a0` = 0. In the 20 compared cases the two logs agree
+  on every trap: cause, saved PC, `mtval` and the registers the handler
+  sees.
+- In the case where nothing reads the value, both take the same trap.
+  The loop behind the load ran 62 turns on OpenC906 and 108 on the
+  model: the bus of the model answers later than the testbench.
+- 23.7.0 stops the same program at its first failed load with status 86.
+- A two-stage golden that takes its checkpoint while that fault is
+  pending enters the trap before the checkpoint and ends at `fim_exit`
+  with `a0` = 0.
+- The 19 other directed programs give the same `a0`, instruction count,
+  tick and result as on 23.7.0.
+
+The five seeded prefixes of the 23.7.0 validation (1,300 draws) were run
+again through the campaign server with hfim 1.19.4. Every fault list
+prefix and golden matched.
+
+- All 1,245 draws that 23.7.0 ran to an end gave the same outcome, exit
+  code and injection report.
+- None of the 1,300 draws stopped with status 86, and no run ended gem5
+  with a fatal, a panic or a failed assertion. No row is left out.
+- The 31 draws that had stopped at a failed load: 28 timeouts (the trap
+  goes to address 0, as above) and 3 latent_clean.
+- The 24 draws that had stopped at a failed store: 9 detected, 9
+  latent_clean, 3 sdc and 3 timeouts.
+
+| Prefix | Draws | Same as 23.7.0 | Failed load | Failed store |
+|--------|-------|----------------|-------------|--------------|
+| ASPIS mmult 64 EDDI+RASM, L1I | 300 | 283 of 283 | 11 timeout, 3 latent_clean | 2 detected, 1 sdc |
+| COAST mmult 64 DWR+CFCSS, L1I | 200 | 193 of 193 | 3 timeout | 3 latent_clean, 1 sdc |
+| COAST quicksort 4096 DWR+CFCSS, L1D | 200 | 198 of 198 | 1 timeout | 1 detected |
+| COAST quicksort 4096 DWR+CFCSS, L1I | 300 | 286 of 286 | 6 timeout | 6 detected, 1 sdc, 1 timeout |
+| HLH mmult 64 TMR, L1I | 300 | 285 of 285 | 7 timeout | 6 latent_clean, 2 timeout |
+
+The 3 latent_clean rows after a failed load are three faults in one
+line of code that runs just before `fim_exit`. One was run again with
+the execute trace on: the load failed 25 instructions and 136 cycles
+before `fim_exit`, its response had taken 235 cycles, and no instruction
+read the value. The run reached `fim_exit` with the fault still pending.
+The other two fail later in the same code.
+
+The replays ran on a build of the commit before the last one of this
+change. The last commit changes one trace line, printed only with debug
+flags on.
+
 ## Open points
 
 - The late trap of a failed read follows the public OpenC906 RTL, with
@@ -768,6 +822,9 @@ prefix and golden matched the 23.6.0 campaigns.
   above them, so `mtval` can hold a wider value than on the board.
 - An error response to a prefetch or to a store conditional still stops
   the run with status 86.
+- A bus fault still pending when the run reaches `fim_exit` is not
+  taken: the run is judged there, with the result it has. On the board
+  the trap would follow, after the result was written.
 - A page-table walk that reads an address nothing answers is not covered
   by the stop. The walker does not take the error response and gem5 ends
   on a TLB assertion, as in 23.6.0. It needs a guest that has turned
