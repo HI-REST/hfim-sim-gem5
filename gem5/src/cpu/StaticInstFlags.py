@@ -84,6 +84,9 @@ class StaticInstFlags(Enum):
         "IsLastMicroop",  # This microop ends a microop sequence
         "IsFirstMicroop",  # This microop begins a microop sequence
         "IsSquashAfter",  # Squash all uncommitted state after executed
+        # A load that also writes its address register back. That
+        # register is a source too, and its new value is not read data.
+        "IsBaseUpdate",
         # hardware transactional memory
         "IsHtmStart",  # Starts a HTM transaction
         "IsHtmStop",  # Stops (commits) a HTM transaction

@@ -114,9 +114,10 @@ version: 23.8.0            # nv-gem5 v23.0 fork + FIM injector; bump major when 
                            # load, LR or AMO that gets an error response reads
                            # all ones and raises the load or store access
                            # fault late, where the OpenC906 core takes it:
-                           # after the first later instruction that reads the
-                           # value or flushes the pipeline, or after as many
-                           # instructions as the read took cycles. A store in
+                           # after the first later instruction that reads or
+                           # overwrites the value or flushes the pipeline, or
+                           # after as many instructions as the response took
+                           # cycles. A store in
                            # the store buffer that gets an error response is
                            # dropped, as the core ignores the write response.
                            # 23.7.0 stopped both with status 86. The stop

@@ -11,7 +11,7 @@
 .option norelax
 .text
 .global _start, fim_init, fim_exit, test, start_timer, stop_timer, check
-.global spin
+.global spin, both_pending
 
 .macro log reg
     /* The tag makes every write a change of mscratch for the observer. */
@@ -214,8 +214,48 @@ pair_quiet:
     begin pair_store
     tail
 pair_store:
-    begin window
+    begin overwrite
     .word 0xf9495a0b  /* th.sdd s4,s4,(s2),0,4 */
+    tail
+
+/* An instruction that writes the register of the failed read waits for
+ * the response as well. Another load does not. */
+overwrite:
+    begin overwrite_load
+    ld s1,0(s2)
+    addi s5,s5,1
+    li s1,0x77
+    tail
+overwrite_load:
+    begin postinc
+    ld s1,0(s2)
+    ld s1,0(s0)
+    addi s5,s5,1
+    addi s3,s1,1
+    tail
+
+/* The address register an incrementing load updates is not read data. */
+postinc:
+    begin two_late
+    mv t2,s2
+    .word 0x7883c48b  /* th.ldia s1,(t2),8,0 */
+    addi s3,t2,1
+    addi s5,s5,1
+    addi s8,s1,1
+    tail
+
+/* Two errors, and instructions behind them that need neither value. */
+two_late:
+    begin two_late_quiet
+    ld s1,0(s2)
+    ld s8,128(s2)
+    addi s5,s5,1
+both_pending:
+    addi s5,s5,1
+    addi s3,s1,1
+    tail
+two_late_quiet:
+    begin window
     tail
 
 /* Nothing needs the value. How far the core gets depends on how long
@@ -268,7 +308,7 @@ bad:
 
 .data
 .balign 64
-.global data, result
+.global data, result, table
 data:
     .dword 7
 result:
@@ -297,6 +337,11 @@ expect:
     .dword 5,0x10,0x1000008,-1,0,-1,0 /* pair */
     .dword -1,0x55,0x55,0x55,0xc /* pair_quiet */
     .dword -1,0x55,0x55,0x55,0xc /* pair_store */
+    .dword 5,0x804,0x1000000,0x77,0x55,0x55,1 /* overwrite */
+    .dword 5,0x860,0x1000000,7,8,0x55,1 /* overwrite_load */
+    .dword 5,0x8c0,0x1000000,-1,0x1000009,0,1 /* postinc */
+    .dword 5,0x10,0x1000080,-1,0,-1,2 /* two_late */
+    .dword -1,0x55,0x55,0x55,0xc /* two_late_quiet */
 expect_end:
 .balign 64
 table:

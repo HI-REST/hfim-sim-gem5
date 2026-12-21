@@ -174,6 +174,14 @@ class LSQ : public Named
         /** Cycle in which Execute gave this request to the queue */
         Cycles requestedAt = Cycles(0);
 
+        /** Cycle in which the first error response came back, 0 while
+         *  there is none */
+        Cycles errorAt = Cycles(0);
+
+        /** A part of this store got an error response and was dropped.
+         *  The store no longer holds every byte of its range. */
+        bool lostFragment = false;
+
         /** This in an access other than a normal cacheable load
          *  that's visited the memory system */
         bool issuedToMemory;

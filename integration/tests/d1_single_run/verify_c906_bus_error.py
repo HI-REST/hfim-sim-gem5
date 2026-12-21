@@ -4,11 +4,12 @@
 """Check timing/bus_error.S on OpenC906 and on the D1 model.
 
 The program compares its own trap log with the table in its data. This
-check adds that the table is the log OpenC906 wrote, case by case, and
-that both machines passed.
+check adds that the table is the log OpenC906 wrote, case by case, that
+the log the model wrote is the same one, and that both machines passed.
 """
 
 import argparse
+import configparser
 import json
 from pathlib import Path
 
@@ -21,6 +22,9 @@ ONES = 2**64 - 1
 EXPECT = 64
 # mcause, mepc from fim_init, mtval, s1, s3, s8, s5.
 TRAP = 7
+# The two buses take a different time to answer. The read nobody waits
+# for must still trap after a number of instructions of the same order.
+WINDOW_FACTOR = 4
 
 
 def require(condition, message):
@@ -41,8 +45,25 @@ def trap_log(wave):
     return values[1::2]
 
 
+def model_log(state):
+    """The log the program wrote to `table` on the model, up to its end."""
+    require("table" in state["variables"],
+            "the golden did not observe `table`")
+    data = bytes(state["variables"]["table"]["data"])
+    values = [int.from_bytes(data[i:i + 8], "little")
+              for i in range(0, len(data) - len(data) % 8, 8)]
+    while values and values[-1] == 0:
+        values.pop()
+    return values
+
+
 def verify(m5out, rtl):
     check(m5out / "config.ini")
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.optionxform = str
+    ini.read(m5out / "config.ini")
+    require(ini.get("system.cpu", "executeC906BusError", fallback=None) ==
+            "true", "the model does not react to a data bus error")
     state = json.loads((m5out / "state_dump.json").read_text())
     require(state["fim_exit_a0"] == 0, "guest check failed")
     require(not state["metadata"]["fault_injected"], "expected a golden")
@@ -68,9 +89,23 @@ def verify(m5out, rtl):
     require(window[0] == 5 and window[2] == ADDRESS and
             window[3] == ONES and window[6] > 0,
             "the read nobody waits for did not trap as a late bus error")
+    model = model_log(state)
+    require(model[:-TRAP] == table,
+            "the log of the model is not the log of OpenC906")
+    last = model[-TRAP:]
+    # The loop has two instructions; the trap follows either of them.
+    require(last[0] == window[0] and abs(last[1] - window[1]) <= 4 and
+            last[2:6] == window[2:6],
+            "the read nobody waits for trapped differently on the model")
+    turns = last[6]
+    require(window[6] <= turns * WINDOW_FACTOR and
+            turns <= window[6] * WINDOW_FACTOR,
+            "the read nobody waits for trapped after a different order "
+            "of instructions on the model")
     traps = sum(1 for value in table if value in (5, 7))
     print(f"bus_error passed with {len(table)} logged values, "
-          f"{window[6]} loop turns before the last trap on OpenC906")
+          f"{window[6]} loop turns before the last trap on OpenC906 "
+          f"and {turns} on the model")
     return traps
 
 

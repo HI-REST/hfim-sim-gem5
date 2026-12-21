@@ -404,11 +404,15 @@ precise:
   retired, so no instruction is skipped or run twice when the handler
   returns.
 - The core runs on behind the failed read. The trap is taken after the
-  first later instruction that reads the register the load wrote, or
-  that flushes the pipeline when it retires (a CSR write, an xRET).
-  Either one waits in the core for the response. If no such instruction
-  comes, the trap is taken after as many instructions as the read took
-  cycles on the model's bus.
+  first later instruction that reads the register the load wrote, that
+  writes it and is not a memory access itself (the write-after-write
+  stall of `aq_idu_id_ctrl.v`), or that flushes the pipeline when it
+  retires (a CSR write, an xRET). Each of them waits in the core for
+  the response. If no such instruction comes, the trap is taken after
+  as many instructions as the response took cycles on the model's bus.
+- The address register an incrementing T-Head load writes back is not
+  read data (`aq_lsu_ag.v`). An instruction that uses only that register
+  does not wait.
 - An instruction that traps by itself gives its PC to the bus fault:
   cause and `mtval` are those of the failed read.
 - A second failed read gets its own trap, after the first instruction
@@ -417,11 +421,17 @@ precise:
   responses are back before anything retires and there is one trap with
   the first address.
 - An interrupt taken first drops the pending fault.
+- A checkpoint holds the faults that are still pending, and the run
+  restored from it takes them as the first run would. Another CPU model
+  cannot take them: gem5 ends with a fatal when a switch away from
+  C906MinorCPU is asked for while one is pending.
 - A store that gets an error response is dropped and the run goes on.
   The core does not look at the write response (`pad_biu_bresp` is
   unused in `aq_biu_write_channel.v`), and a store whose line could not
   be read goes to the bus (`aq_lsu_stb_entry.v`). Each part of a store
-  that crosses a line is its own write.
+  that crosses a line is its own write. Once a part is dropped the
+  store buffer no longer answers a load from that store: the load waits
+  until the store has left and goes to the bus itself.
 
 `timing/bus_error.S` checks these rules on the RTL and on the model
 ([Validation of 23.8.0](#validation-of-2380-21-dec-2026)).
@@ -535,6 +545,9 @@ hfim-sim-gem5 23.8.0:
   stopped gem5 as `unmodeled_store_response`.
 - The two reasons remain for a prefetch and for a store that does not
   go through the store buffer. `unmodeled_cache_response` is unchanged.
+- A checkpoint of C906MinorCPU holds the access faults still pending
+  (`busFault*` in the thread section). A checkpoint without them
+  restores as before.
 - A run without such an access is the same as on 23.7.0, tick for tick.
 - The generic MinorCPU, the other platforms and SE are unchanged.
 
@@ -808,7 +821,7 @@ flags on.
   answers an address nothing owns with an error, and after how many
   cycles, has no board measurement. The model's own bus timing sets how
   far a run gets when nothing waits for the value.
-- Four parts of the core's behaviour are simplified. The model waits at
+- Five parts of the core's behaviour are simplified. The model waits at
   every instruction gem5 serializes after; the core does not flush for a
   CSR read or a T-Head SYNC and runs on behind them
   (`iui_inst_flush` in `aq_cp0_iui.v`). A return the core mispredicts
@@ -817,7 +830,9 @@ flags on.
   instruction of the first handler, as on the RTL platform when the two
   reads are adjacent; reads further apart trap later in the handler
   there. A load that crosses a line reads all ones in every byte when
-  either part fails.
+  either part fails. A third load into a register that two failed reads
+  have still to write stalls in the core (`aq_idu_id_ctrl.v`); the
+  model lets it retire.
 - The core has 40 physical address bits. gem5 does not cut an address
   above them, so `mtval` can hold a wider value than on the board.
 - An error response to a prefetch or to a store conditional still stops

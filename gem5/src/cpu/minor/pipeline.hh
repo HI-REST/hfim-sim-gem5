@@ -126,6 +126,13 @@ class Pipeline : public Ticked
     /** Test to see if the CPU is drained */
     bool isDrained();
 
+    /** The bus faults Execute still has to take, for a checkpoint */
+    void serializeBusFaults(CheckpointOut &cp, ThreadID thread_id) const
+    { execute.serializeBusFaults(cp, thread_id); }
+    void unserializeBusFaults(CheckpointIn &cp, ThreadID thread_id)
+    { execute.unserializeBusFaults(cp, thread_id); }
+    bool hasBusFaults() const { return execute.hasBusFaults(); }
+
     /** A custom evaluate allows report in the right place (between
      *  stages and pipeline advance) */
     void evaluate() override;

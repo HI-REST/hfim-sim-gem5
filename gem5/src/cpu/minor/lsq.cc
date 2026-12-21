@@ -152,6 +152,11 @@ LSQ::LSQRequest::containsAddrRangeOf(LSQRequestPtr other_request)
      * to PartialAddrRangeCoverage to prohibit store data forwarding */
     if (ret == FullAddrRangeCoverage && request->isMasked())
         ret = PartialAddrRangeCoverage;
+    /* The dropped part of a store was never written. A load of that
+     * range waits until the store has left the buffer and then goes to
+     * the bus itself */
+    if (ret == FullAddrRangeCoverage && lostFragment)
+        ret = PartialAddrRangeCoverage;
     return ret;
 }
 
@@ -650,6 +655,7 @@ LSQ::SplitDataRequest::retireResponse(PacketPtr response)
         // Each part of a line-crossing store is its own write. A core
         // that ignores the write response still sends the other part.
         DPRINTFS(MinorMem, (&port), "Dropping failed store fragment\n");
+        lostFragment = true;
     } else if (response->isError()) {
         /* Mark up the error and leave to execute to handle it */
         DPRINTFS(MinorMem, (&port), "Fragment has an error, skipping\n");
@@ -1405,6 +1411,9 @@ LSQ::recvTimingResp(PacketPtr response)
     if (response->isError()) {
         DPRINTF(MinorMem, "Received error response packet: %s\n",
             *request->inst);
+
+        if (request->errorAt == Cycles(0))
+            request->errorAt = cpu.curCycle();
     }
 
     switch (request->state) {

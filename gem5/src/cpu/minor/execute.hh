@@ -233,8 +233,13 @@ class Execute : public Named
         {
             Fault fault;
 
-            /** What the read wrote. An instruction that reads one of
-             *  these waits for the response in the core. */
+            /** What the fault is made of, for a checkpoint */
+            Addr addr;
+            bool locked;
+
+            /** What the read wrote from memory. An instruction that
+             *  reads one of these, or writes one and is not a memory
+             *  access itself, waits for the response in the core. */
             std::vector<RegId> dests;
 
             /** Later instructions the core retires before the response
@@ -370,9 +375,15 @@ class Execute : public Named
      *  belongs after this instruction. */
     Fault stepBusFault(ThreadID thread_id, MinorDynInstPtr inst);
 
-    /** Enter the trap of a pending bus fault where a drain halts fetch */
-    void takeBusFaultBeforeDrain(ThreadID thread_id);
+  public:
+    /** The pending bus faults of a thread go into its checkpoint */
+    void serializeBusFaults(CheckpointOut &cp, ThreadID thread_id) const;
+    void unserializeBusFaults(CheckpointIn &cp, ThreadID thread_id);
 
+    /** A read of any thread failed and its trap is not taken yet */
+    bool hasBusFaults() const;
+
+  protected:
     /** Set the drain state (with useful debugging messages) */
     void setDrainState(ThreadID thread_id, DrainState state);
 

@@ -69,7 +69,8 @@ def format TheadLoadInc(memacc_code, mode, mem_flags=[], inst_flags=[]) {{
     (header_output, decoder_output, decode_block, exec_output) = \
         theadMemBase(name, Name, 'load', theadIncOffset,
             theadIncReserved + theadIncEa(mode),
-            memacc_code + theadIncUpdate, mem_flags, inst_flags)
+            memacc_code + theadIncUpdate, mem_flags,
+            inst_flags + ['IsBaseUpdate'])
 }};
 
 // th.s{b,h,w,d}{ia,ib}: store rd, then (ia) or first (ib) bump rs1.

@@ -32,7 +32,12 @@ namespace minor
 
 constexpr int NoFault = 0;
 using Addr = uint64_t;
+using Cycles = uint64_t;
 constexpr Addr MaxAddr = ~Addr(0);
+enum AddrRangeCoverage
+{
+    PartialAddrRangeCoverage, FullAddrRangeCoverage, NoAddrRangeCoverage,
+};
 #define DPRINTF(...) ((void)0)
 #define DPRINTFS(...) ((void)0)
 #define panic(...) throw std::logic_error("queue invariant failed")
@@ -49,7 +54,9 @@ struct Request
     unsigned addr;
     unsigned size;
     unsigned getVaddr() const { return addr; }
+    unsigned getPaddr() const { return addr; }
     unsigned getSize() const { return size; }
+    bool isMasked() const { return false; }
 };
 struct Packet
 {
@@ -83,6 +90,7 @@ template<typename T> T safe_cast(T ptr) { return ptr; }
 
 struct LSQRequest
 {
+    using LSQRequestPtr = LSQRequest *;
     enum State {
         InTranslation, Translated, Failed, Complete, RequestIssuing,
         RequestNeedsRetry, StoreBufferIssuing, StoreBufferNeedsRetry,
@@ -95,6 +103,8 @@ struct LSQRequest
     bool skipped = false;
     bool isLoad = true;
     Addr errorAddr = MaxAddr;
+    Cycles errorAt = 0;
+    bool lostFragment = false;
 
     LSQRequest(Packet *p, Inst *i, Request *req)
         : packet(p), inst(i), request(req) {}
@@ -107,12 +117,16 @@ struct LSQRequest
     bool isComplete() const { return state == Complete; }
     bool skippedMemAccess() const { return skipped; }
     bool isBarrier() const { return false; }
+    static AddrRangeCoverage containsAddrRangeOf(Addr req1_addr,
+        unsigned int req1_size, Addr req2_addr, unsigned int req2_size);
+    AddrRangeCoverage containsAddrRangeOf(LSQRequestPtr other_request);
 };
 
 struct LSQ
 {
     using LSQRequest = minor::LSQRequest;
     using LSQRequestPtr = LSQRequest *;
+    using AddrRangeCoverage = minor::AddrRangeCoverage;
     enum State { MemoryRunning, MemoryNeedsRetry };
     bool preserveErrors = true;
     bool stopOnUnmodeledResponse = true;
@@ -133,7 +147,9 @@ struct LSQ
     } storeBuffer;
     struct CPU {
         unsigned wakeups = 0;
+        Cycles cycle = 40;
         void wakeupOnEvent(int) { ++wakeups; }
+        Cycles curCycle() const { return cycle; }
     } cpu;
 
     struct SplitDataRequest : LSQRequest
@@ -288,9 +304,22 @@ runQueueChecks()
         auto &lsq = op.lsq;
         lsq.dropFailedStores = true;
         op.request.isLoad = false;
+        // A load of its range is answered from the store buffer only
+        // while the store holds every byte.
+        Request inside{65, 1};
+        Request beside{80, 1};
+        Packet load_packet{&inside};
+        LSQ::SplitDataRequest load(lsq, &load_packet, &op.inst, &inside, 1);
+        assert(op.request.containsAddrRangeOf(&load) ==
+            FullAddrRangeCoverage);
         op.receive(true);
         assert(!op.request.skipped && !op.request.isComplete());
         assert(lsq.storeBuffer.removed == 0);
+        assert(op.request.lostFragment);
+        assert(op.request.containsAddrRangeOf(&load) ==
+            PartialAddrRangeCoverage);
+        load.request = &beside;
+        assert(op.request.containsAddrRangeOf(&load) == NoAddrRangeCoverage);
         op.receive(false);
         assert(op.request.isComplete() && !op.packet.isError());
         assert(lsq.storeBuffer.removed == 1);
@@ -315,6 +344,8 @@ runQueueChecks()
         op.receive(true);
         assert(op.request.isComplete() && op.packet.isError());
         assert(op.request.errorAddr == 64 && stopCode == 0);
+        // The cycle of the error response is what the late trap counts.
+        assert(op.request.errorAt == 40 && !op.request.lostFragment);
     }
 }
 

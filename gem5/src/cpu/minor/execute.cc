@@ -54,6 +54,7 @@
 #include "debug/MinorMem.hh"
 #include "debug/MinorTrace.hh"
 #include "debug/PCEvent.hh"
+#include "sim/serialize.hh"
 #include "sim/unmodeled_memory_response.hh"
 
 namespace gem5
@@ -469,24 +470,34 @@ Execute::raiseBusFault(ThreadID thread_id, MinorDynInstPtr inst,
 
     ExecuteThreadInfo::BusFault pending;
 
+    pending.addr = addr;
+    pending.locked = locked;
     pending.fault = cpu.getContext(thread_id)->getIsaPtr()->
         newDataAccessFault(addr, locked);
     fatal_if(pending.fault == NoFault,
         "%s: the ISA supplies no data access fault", name());
 
+    // aq_lsu_ag, aq_idu_id_dp: the address register an incrementing load
+    // writes back comes from EX1 as an ALU result, not from the bus.
+    const bool base_update = inst->staticInst->isBaseUpdate();
+
     for (unsigned i = 0; i < inst->staticInst->numDestRegs(); i++) {
         const RegId &reg = inst->staticInst->destRegIdx(i);
+        bool is_base = false;
 
-        if (reg.isRenameable())
+        for (unsigned s = 0; base_update &&
+                s < inst->staticInst->numSrcRegs(); s++) {
+            is_base = is_base || inst->staticInst->srcRegIdx(s) == reg;
+        }
+
+        if (reg.isRenameable() && !is_base)
             pending.dests.push_back(reg);
     }
 
     // The core retired the read when it left EX1 and went on, at most
     // one instruction a cycle, until the response came back.
-    const Cycles now = cpu.curCycle();
-
-    pending.lead = now > response->requestedAt ?
-        now - response->requestedAt : Cycles(1);
+    pending.lead = response->errorAt > response->requestedAt ?
+        response->errorAt - response->requestedAt : Cycles(1);
     pending.own = true;
     pending.ready = false;
 
@@ -533,19 +544,30 @@ Execute::stepBusFault(ThreadID thread_id, MinorDynInstPtr inst)
         return NoFault;
 
     // An instruction that reads what a failed read wrote waits in the
-    // core until that response is back. One that flushes the pipeline
-    // when it retires (a CSR write, an xRET) waits for all of them
-    // (FLUSH_WAIT in aq_rtu_retire). The responses before the awaited
-    // one are back as well and nothing has retired between them: they
-    // share the one request of aq_lsu_dc, which keeps the first address.
+    // core until that response is back. So does one that writes that
+    // register, unless it is a memory access itself (the WAW stall of
+    // aq_idu_id_ctrl). One that flushes the pipeline when it retires (a
+    // CSR write, an xRET) waits for all of them (FLUSH_WAIT in
+    // aq_rtu_retire). The responses before the awaited one are back as
+    // well and nothing has retired between them: they share the one
+    // request of aq_lsu_dc, which keeps the first address.
     const bool flushes = inst->staticInst->isSerializeAfter() ||
         inst->staticInst->isSquashAfter();
+    const bool overwrites = !inst->staticInst->isMemRef();
 
     for (size_t i = pending.size(); i-- > 0;) {
         bool waits = flushes;
 
         for (unsigned s = 0; s < inst->staticInst->numSrcRegs(); s++) {
             const RegId &reg = inst->staticInst->srcRegIdx(s);
+
+            for (const RegId &dest : pending[i].dests)
+                waits = waits || dest == reg;
+        }
+
+        for (unsigned d = 0; overwrites &&
+                d < inst->staticInst->numDestRegs(); d++) {
+            const RegId &reg = inst->staticInst->destRegIdx(d);
 
             for (const RegId &dest : pending[i].dests)
                 waits = waits || dest == reg;
@@ -585,22 +607,130 @@ Execute::stepBusFault(ThreadID thread_id, MinorDynInstPtr inst)
 }
 
 void
-Execute::takeBusFaultBeforeDrain(ThreadID thread_id)
+Execute::serializeBusFaults(CheckpointOut &cp, ThreadID thread_id) const
 {
-    // A checkpoint does not carry the pending fault. Enter the trap at
-    // this boundary; fetch restarts from the thread's PC.
-    Fault fault = faultToTake(thread_id, NoFault);
+    const auto &pending = executeInfo[thread_id].busFaults;
 
-    if (fault == NoFault)
+    // One vector a field, the registers of all entries in one run.
+    std::vector<Addr> addrs;
+    std::vector<int> locked, own, ready, num_dests;
+    std::vector<uint64_t> leads;
+    std::vector<int> dest_classes;
+    std::vector<RegIndex> dest_indices;
+
+    for (const auto &bus_fault : pending) {
+        addrs.push_back(bus_fault.addr);
+        locked.push_back(bus_fault.locked);
+        own.push_back(bus_fault.own);
+        ready.push_back(bus_fault.ready);
+        leads.push_back(bus_fault.lead);
+        num_dests.push_back(bus_fault.dests.size());
+
+        for (const RegId &dest : bus_fault.dests) {
+            dest_classes.push_back(dest.classValue());
+            dest_indices.push_back(dest.index());
+        }
+    }
+
+    paramOut(cp, "busFaults", pending.size());
+
+    if (pending.empty())
         return;
 
-    fault->invoke(cpu.getContext(thread_id));
+    arrayParamOut(cp, "busFaultAddrs", addrs);
+    arrayParamOut(cp, "busFaultLocked", locked);
+    arrayParamOut(cp, "busFaultOwn", own);
+    arrayParamOut(cp, "busFaultReady", ready);
+    arrayParamOut(cp, "busFaultLeads", leads);
+    arrayParamOut(cp, "busFaultNumDests", num_dests);
+    paramOut(cp, "busFaultDests", dest_classes.size());
 
+    if (!dest_classes.empty()) {
+        arrayParamOut(cp, "busFaultDestClasses", dest_classes);
+        arrayParamOut(cp, "busFaultDestIndices", dest_indices);
+    }
+}
+
+void
+Execute::unserializeBusFaults(CheckpointIn &cp, ThreadID thread_id)
+{
     auto &pending = executeInfo[thread_id].busFaults;
 
-    warn_if(!pending.empty(), "%s: %d more bus faults dropped at a drain",
-        name(), pending.size());
     pending.clear();
+
+    size_t count = 0;
+
+    // A checkpoint of an earlier version has no pending bus faults.
+    if (!optParamIn(cp, "busFaults", count, false) || count == 0)
+        return;
+
+    std::vector<Addr> addrs;
+    std::vector<int> locked, own, ready, num_dests;
+    std::vector<uint64_t> leads;
+    std::vector<int> dest_classes;
+    std::vector<RegIndex> dest_indices;
+    size_t dest_count = 0;
+
+    arrayParamIn(cp, "busFaultAddrs", addrs);
+    arrayParamIn(cp, "busFaultLocked", locked);
+    arrayParamIn(cp, "busFaultOwn", own);
+    arrayParamIn(cp, "busFaultReady", ready);
+    arrayParamIn(cp, "busFaultLeads", leads);
+    arrayParamIn(cp, "busFaultNumDests", num_dests);
+    paramIn(cp, "busFaultDests", dest_count);
+
+    if (dest_count != 0) {
+        arrayParamIn(cp, "busFaultDestClasses", dest_classes);
+        arrayParamIn(cp, "busFaultDestIndices", dest_indices);
+    }
+
+    fatal_if(addrs.size() != count || locked.size() != count ||
+        own.size() != count || ready.size() != count ||
+        leads.size() != count || num_dests.size() != count ||
+        dest_classes.size() != dest_count ||
+        dest_indices.size() != dest_count,
+        "%s: the pending bus faults of the checkpoint do not match", name());
+
+    BaseISA *isa = cpu.getContext(thread_id)->getIsaPtr();
+    const auto &reg_classes = isa->regClasses();
+    size_t next_dest = 0;
+
+    for (size_t i = 0; i < addrs.size(); i++) {
+        ExecuteThreadInfo::BusFault bus_fault;
+
+        bus_fault.addr = addrs[i];
+        bus_fault.locked = locked[i];
+        bus_fault.fault = isa->newDataAccessFault(addrs[i], locked[i]);
+        fatal_if(bus_fault.fault == NoFault,
+            "%s: the ISA supplies no data access fault", name());
+        bus_fault.lead = Cycles(leads[i]);
+        bus_fault.own = own[i];
+        bus_fault.ready = ready[i];
+
+        for (int d = 0; d < num_dests[i]; d++, next_dest++) {
+            fatal_if(next_dest >= dest_classes.size() ||
+                dest_classes[next_dest] < 0 ||
+                (size_t)dest_classes[next_dest] >= reg_classes.size(),
+                "%s: the pending bus faults of the checkpoint do not match",
+                name());
+            bus_fault.dests.emplace_back(
+                *reg_classes.at(dest_classes[next_dest]),
+                dest_indices[next_dest]);
+        }
+
+        pending.push_back(bus_fault);
+    }
+}
+
+bool
+Execute::hasBusFaults() const
+{
+    for (const auto &info : executeInfo) {
+        if (!info.busFaults.empty())
+            return true;
+    }
+
+    return false;
 }
 
 bool
@@ -1834,7 +1964,6 @@ Execute::evaluate()
                         return;
 
                     if (isInbetweenInsts(commit_tid)) {
-                        takeBusFaultBeforeDrain(commit_tid);
                         setDrainState(commit_tid, DrainHaltFetch);
                     }
 
@@ -2224,7 +2353,6 @@ Execute::drain()
              * Otherwise we can go straight to DrainHaltFetch
              */
             if (isInbetweenInsts(tid)) {
-                takeBusFaultBeforeDrain(tid);
                 setDrainState(tid, DrainHaltFetch);
             } else {
                 setDrainState(tid, DrainCurrentInst);

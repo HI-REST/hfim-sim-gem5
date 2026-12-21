@@ -27,7 +27,7 @@ and the 64-bit object named `result`.
 | `pair_base` | Check the effective addresses when either or both destinations coincide with the address register. |
 | `pair_lanes` | Exercise both store widths, all three load forms, sign and zero extension, both zero destinations and a cache line crossing. |
 | `pair_repeat` | Compare warm reads into distinct and repeated destinations across eleven repeats. |
-| `bus_error` | A read the bus answers with an error gives all ones and traps late. Twenty cases log cause, saved PC, address and registers; the log of both machines must be the table in the program. A store that fails is dropped. |
+| `bus_error` | A read the bus answers with an error gives all ones and traps late. Twenty-five cases log cause, saved PC, address and registers; the log of both machines must be the table in the program. A store that fails is dropped. |
 
 The [XTheadMemPair specification](https://github.com/XUANTIE-RV/thead-extension-spec/blob/master/xtheadmempair/ldd.adoc)
 reserves overlapping destinations. The D1 profile follows the measured
@@ -81,7 +81,8 @@ default D1 L1 geometry, and `gem5_args` holding `--stop-at-fim-exit`,
 `--axi-divider=2`, `--dram-bus-clock=396MHz`, `--dram-ranks=2`,
 `--dram-device-width=16` and `--dram-tck=1263ps`. Plain `MinorCPU` is
 gem5's generic MinorCPU and fails these checks. Select exact comparison
-of `result` as `int64_t[1]`. Start at reset. Use a separate diagnostic image with trace output
+of `result` as `int64_t[1]`; for `bus_error` also observe `table` as
+`int64_t[512]`, the log its check compares. Start at reset. Use a separate diagnostic image with trace output
 `pipeline.log.gz`. Before the simulation loop, enable `ExecEnable`,
 `ExecOpClass`, `ExecUser`, `ExecKernel`, `ExecMicro`, `ExecMacro`,
 `Branch`, `MinorExecute`, `MinorMem`, `MinorScoreboard`, `Fetch`, `Decode`
