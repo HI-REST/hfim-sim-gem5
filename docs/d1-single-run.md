@@ -769,16 +769,17 @@ answer every read and write with an error (`timing/bus_error.v`), and on
 the model.
 
 - OpenC906 ends the program with `TEST PASS`. The model ends it at
-  `fim_exit` with `a0` = 0. In the 20 compared cases the two logs agree
-  on every trap: cause, saved PC, `mtval` and the registers the handler
-  sees.
+  `fim_exit` with `a0` = 0. In the 25 compared cases the log the model
+  wrote is the log of OpenC906: cause, saved PC, `mtval` and the
+  registers the handler sees, for every trap.
 - In the case where nothing reads the value, both take the same trap.
-  The loop behind the load ran 62 turns on OpenC906 and 108 on the
-  model: the bus of the model answers later than the testbench.
+  The loop behind the load ran 44 turns on OpenC906 and 57 on the
+  model: the two buses take a different time to answer.
 - 23.7.0 stops the same program at its first failed load with status 86.
-- A two-stage golden that takes its checkpoint while that fault is
-  pending enters the trap before the checkpoint and ends at `fim_exit`
-  with `a0` = 0.
+- A two-stage golden that takes its checkpoint with two faults pending,
+  and one that takes it with one pending, write the same log after the
+  restore as the run without a checkpoint, and end at `fim_exit` with
+  `a0` = 0.
 - The 19 other directed programs give the same `a0`, instruction count,
   tick and result as on 23.7.0.
 
@@ -805,14 +806,18 @@ prefix and golden matched.
 
 The 3 latent_clean rows after a failed load are three faults in one
 line of code that runs just before `fim_exit`. One was run again with
-the execute trace on: the load failed 25 instructions and 136 cycles
-before `fim_exit`, its response had taken 235 cycles, and no instruction
-read the value. The run reached `fim_exit` with the fault still pending.
-The other two fail later in the same code.
+the execute trace on, on the first build below: the load failed 25
+instructions and 136 cycles before `fim_exit`, its response had taken
+235 cycles, and no instruction read the value. The run reached
+`fim_exit` with the fault still pending. The other two fail later in
+the same code.
 
-The replays ran on a build of the commit before the last one of this
-change. The last commit changes one trace line, printed only with debug
-flags on.
+The replays ran twice. The first build had the model without the write
+stall, the address register rule, the checkpoint of pending faults and
+the rule for a store that lost a part; it also counted the cycles up to
+the commit of the load. The second build has the model as described
+here. All 1,300 rows of the second run equal those of the first, and
+the numbers above hold for both.
 
 ## Open points
 
