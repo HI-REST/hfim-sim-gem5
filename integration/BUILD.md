@@ -66,8 +66,12 @@ stand-in memory and cache and checks them. It needs a C++17 compiler.
 
 ## What the ECC models do
 
-**Cache (`--cache-ecc`).** The fault stays in the array until the line is
-written or leaves. A CPU read passes the decoder: SECDED corrects one bit
+**Cache (`--cache-ecc`).** The fault stays in the array until the line
+leaves, or a store overwrites the byte. A store to another byte of its
+64-bit word also removes one wrong bit under SECDED, because the decoder
+corrects the word before it is written back, and a wrong check bit. The
+state dump shows the bytes a load would read. A level with policy `none`
+has no ECC: the bit flips in the array itself. A CPU read passes the decoder: SECDED corrects one bit
 and detects two, parity detects an odd number. A detected error is logged
 as `FIM-ECC detected` or `FIM-ECC parity_detected` and then ends gem5 on
 the assertion `isResponse()` in `packet.hh` (exit 134). A dirty line that

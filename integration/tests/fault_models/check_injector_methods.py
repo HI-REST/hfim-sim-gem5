@@ -15,7 +15,8 @@ ROOT = HERE.parents[2]
 
 CACHE_METHODS = (
     "registerFimEccFault", "applyFimEccDecode", "fimShipArrayByte",
-    "handleFimEccWriteScrub", "handleFimEccEviction", "fimDrainEccFaults",
+    "handleFimEccWriteScrub", "fimUnseenWrongBits", "fimShowUnseenError",
+    "handleFimEccEviction", "fimDrainEccFaults",
     "writebackBlk", "writecleanBlk", "writebackVisitor",
 )
 

@@ -56,9 +56,14 @@ int main(void)
 #ifdef READ_FIRST
     s += arr[VICTIM] & 0;
 #endif
+#ifdef STORE_NEAR
+    arr[VICTIM + 1] = 3 * (VICTIM + 1) + 1;     /* same line, same value */
+#endif
+#ifndef RESIDENT                /* else arr is still in the L1D at the end */
     s += evict();
     for (int i = 0; i < WORDS; i++)
         s += arr[i];
+#endif
 #endif
     fim_exit(0);
     printf("sum %lu\n", s);

@@ -34,7 +34,7 @@ class FIMController(ProbeListenerObject):
     # --- Optional connections (needed for cache/memory injection) ---
     target_cache = Param.BaseCache(NULL,
         "Cache to inject into (L1D, L1I, or L2)")
-    # The CPU's data cache, full system: a state dump reads an observable
+    # The CPU's data cache: a state dump reads an observable
     # variable from its valid lines, as a load would (a functional read of
     # a clean line returns memory's copy, which hides an upset in it).
     observe_cache = Param.BaseCache(NULL,

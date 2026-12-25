@@ -30,6 +30,9 @@ PROGRAMS = {
     "dirty": [],
     "clean": ["-DCLEAN"],
     "read": ["-DREAD_FIRST"],
+    "near": ["-DSTORE_NEAR"],
+    "stay": ["-DRESIDENT"],
+    "stay_clean": ["-DCLEAN", "-DRESIDENT"],
     "pool": [f"-DPOOL={POOL_WORDS}"],
 }
 CACHE = ["--cpu-type=TimingSimpleCPU", "--l1d-size=4kB", "--l1d-assoc=1"]
@@ -169,7 +172,20 @@ def check(args, work):
             "read_1": cache("read_1", "read", "--fault-mask=1", *ecc),
             "read_2": cache("read_2", "read", "--fault-mask=6", *ecc),
             "clean_1": cache("clean_1", "clean", "--fault-mask=1", *ecc),
+            "near_2": cache("near_2", "near", "--fault-mask=6", *ecc),
+            "none_1": cache("none_1", "near", "--fault-mask=1", "--cache-ecc",
+                            "--cache-ecc-policy-l1d=none"),
         }
+        # What the state dump shows of a line that is still in the L1D.
+        for name, program, mask, options in (
+                ("secded_1", "stay", 1, ecc), ("secded_3", "stay", 7, ecc),
+                ("parity_2", "stay", 6, parity), ("off", "stay", 1, []),
+                ("clean_off", "stay_clean", 1, []),
+                ("clean_3", "stay_clean", 7, ecc)):
+            arr = bench.symbols[program]["arr"]
+            runs["dump_" + name] = cache(
+                "dump_" + name, program, f"--fault-mask={mask}", *options,
+                f"--observable-vars=arr:{arr:#x}:4096")
         # The byte is 0x01: bit 0 is 1, bit 1 is 0.
         for name, options in (("off", []), ("ecc", ecc)):
             runs["stuck1_" + name] = cache(
@@ -235,6 +251,20 @@ def check(args, work):
     left("check_1", 0, "latent_dirty", "check bit: the data stays right")
     left("clean_1", 0, "latent_clean", "clean line: the fault is dropped",
          golden["clean"].sum)
+    left("near_2", 6, "latent_dirty", "SECDED, 2 bits: a store to another "
+         "word of the line leaves the fault", golden["near"].sum)
+    left("none_1", -1, "in-place flip", "policy none beside an ECC: the "
+         "wrong byte comes back", golden["near"].sum)
+    for name, shown in (("secded_1", 1), ("secded_3", 6), ("parity_2", 7),
+                        ("off", 0), ("clean_off", 0), ("clean_3", 6)):
+        run = runs["dump_" + name]
+        data = run.state.get("variables", {}).get("arr", {}).get("data", [])
+        right_line = [b for i in range(VICTIM_WORD, VICTIM_WORD + 8)
+                      for b in (3 * i + 1).to_bytes(8, "little")]
+        at = VICTIM_WORD * 8
+        verdict("dump", f"{name}: byte {shown}, the rest right",
+                run.code == 0 and
+                data[at:at + 64] == [shown] + right_line[1:], run)
     # The run ends on an abort after this line, so only the line counts.
     verdict("writeback", "SECDED, 2 bits, read: FIM-ECC detected is logged",
             bool(runs["read_2"].lines("FIM-ECC detected bits=2")),

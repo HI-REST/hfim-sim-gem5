@@ -1082,12 +1082,11 @@ FIMController::injectCacheFault()
     // Every later read of that byte sees it; a write to that byte
     // overwrites it, a write to any other byte of the line leaves it; a
     // clean eviction drops it; a dirty writeback carries it to the next
-    // level. The shadow map below does none of the last three: it is
-    // erased by a write to any byte of the line, and a dirty writeback
-    // ships blk->data, which it never touched, so the upset never left
-    // the cache.
-    const bool eccOff = !cacheEccEnabled && !checkBitFault &&
-        (cacheEccPolicy.empty() || cacheEccPolicy == "none");
+    // level. Policy "none" is a level without ECC, also when
+    // cache_ecc_enabled protects another one.
+    const bool eccOff = !checkBitFault &&
+        (cacheEccPolicy == "none" ||
+         (cacheEccPolicy.empty() && !cacheEccEnabled));
     if (eccOff) {
         Addr blkAddr = targetCache->fimGetBlockAddr(targetBlk);
         bool dirtyAtInj = targetBlk->isSet(CacheBlk::DirtyBit);
@@ -1824,6 +1823,21 @@ readThroughCache(BaseCache *cache, Addr addr, uint8_t *buf, uint64_t size)
     }
 }
 
+/* Replace buf, read from physical [addr, addr+size), with what loads of
+ * the program would return: the L1D's bytes where it holds the line, and
+ * a wrong byte that the cache ECC of the faulted level does not see. */
+void
+FIMController::readAsLoads(Addr addr, uint8_t *buf, uint64_t size) const
+{
+    // A line the L1D holds hides the faulted copy in the L2.
+    if (faultType == "cache" && targetCache && targetName == "l2")
+        targetCache->fimShowUnseenError(addr, buf, size);
+    if (observeCache)
+        readThroughCache(observeCache, addr, buf, size);
+    if (faultType == "cache" && targetCache && targetName == "l1d")
+        targetCache->fimShowUnseenError(addr, buf, size);
+}
+
 void
 FIMController::dumpState() const
 {
@@ -1946,8 +1960,7 @@ FIMController::dumpState() const
                 // it and the memory overwrites the bytes), which hides an
                 // upset in that line. A load reads the line: take the
                 // bytes of every valid L1D line the variable spans.
-                if (observeCache)
-                    readThroughCache(observeCache, addr, buf.data(), size);
+                readAsLoads(addr, buf.data(), size);
                 // A committed store can still be waiting for either
                 // a cache or uncached memory. Overlay the observed
                 // thread's pending bytes without advancing the clock.
@@ -1958,6 +1971,18 @@ FIMController::dumpState() const
                 SETranslatingPortProxy virt_mem(
                     tc, SETranslatingPortProxy::Always);
                 virt_mem.readBlob(addr, buf.data(), size);
+                // The same for the physical bytes of each page.
+                EmulationPageTable *table = tc->getProcessPtr()->pTable;
+                const Addr page = table->pageSize();
+                for (uint64_t done = 0; done < size;) {
+                    const Addr va = addr + done;
+                    const uint64_t n =
+                        std::min<uint64_t>(page - va % page, size - done);
+                    Addr pa;
+                    if (table->translate(va, pa))
+                        readAsLoads(pa, buf.data() + done, n);
+                    done += n;
+                }
             }
 
             for (uint64_t i = 0; i < size; i++) {

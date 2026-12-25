@@ -229,6 +229,7 @@ class FIMController : public ProbeListenerObject
     void writeReport(const std::string &targetDesc,
                      uint64_t original, uint64_t faulty) const;
     void dumpState() const;
+    void readAsLoads(Addr addr, uint8_t *buf, uint64_t size) const;
     void dumpStateOnce();
 
     /* ---- Statistics ---- */

@@ -76,6 +76,8 @@ struct Request
     static constexpr int funcRequestorId = 0, wbRequestorId = 0;
     static constexpr Flags SECURE = 1;
     Addr addr; unsigned size; bool uncacheable = false;
+    std::vector<bool> enabled;
+    const std::vector<bool> &getByteEnable() const { return enabled; }
     Request(Addr a, unsigned s, int, int) : addr(a), size(s) {}
     void setFlags(Flags) {}
     void taskId(int) {}
@@ -113,6 +115,7 @@ struct Packet
     bool needsWritable() const { return isInvalidate(); }
     bool isClean() const { return cmd == MemCmd::CleanSharedReq; }
     bool isRequest() const { return true; }
+    bool isMaskedWrite() const { return !req->enabled.empty(); }
     bool isResponse() const { return false; }
     bool needsResponse() const { return true; }
     bool hasData() const { return isRead(); }
@@ -227,7 +230,9 @@ struct BaseCache
                              const std::string &, const std::string &);
     bool applyFimEccDecode(PacketPtr, CacheBlk *, FimEccFaultRecord &);
     void fimShipArrayByte(Addr, uint8_t *, unsigned, unsigned);
-    void handleFimEccWriteScrub(Addr);
+    void handleFimEccWriteScrub(Addr, const PacketPtr = nullptr);
+    static uint8_t fimUnseenWrongBits(const FimEccFaultRecord &);
+    void fimShowUnseenError(Addr, uint8_t *, uint64_t) const;
     void handleFimEccEviction(Addr, bool);
     void fimDrainEccFaults();
     PacketPtr writebackBlk(CacheBlk *);
@@ -450,7 +455,7 @@ struct CacheSetup
 void
 testWriteback()
 {
-    for (const char *policy : {"", "secded", "parity", "none"}) {
+    for (const char *policy : {"", "secded", "parity"}) {
         for (uint8_t mask : {0x01, 0x03, 0x07}) {
             // Never read: the wrong byte leaves, the marker is dirty.
             CacheSetup s(true, mask);
@@ -491,6 +496,65 @@ testWriteback()
         s.cache.handleFimEccWriteScrub(LineAddr);
         std::unique_ptr<Packet> pkt(s.cache.writebackBlk(&s.blk));
         CHECK(CacheSetup::holds(pkt->own, 0) && !logged("latent"));
+    }
+    // A store removes the fault with its byte, or with its word if the
+    // decoder corrects it (byte 5 is in the word 0..7).
+    struct { const char *policy; uint8_t mask; bool check;
+             unsigned at, size; bool gone; } stores[] = {
+        {"secded", 0x01, false, 5, 1, true}, {"secded", 0x07, false, 4, 4, true},
+        {"secded", 0x01, false, 0, 4, true}, {"secded", 0x03, false, 0, 4, false},
+        {"secded", 0x07, false, 0, 4, false}, {"secded", 0x01, false, 8, 8, false},
+        {"parity", 0x03, false, 0, 4, false}, {"parity", 0x01, false, 4, 2, true},
+        {"secded", 0x03, true, 0, 1, true}, {"secded", 0x03, true, 8, 8, false},
+    };
+    for (const auto &c : stores) {
+        CacheSetup s(true, c.mask);
+        s.fim.cacheEccPolicy = c.policy;
+        s.fim.checkBitFault = c.check;
+        s.fim.injectCacheFault();
+        Packet pkt(std::make_shared<Request>(LineAddr + c.at, c.size, 0, 0),
+                   MemCmd::WriteReq);
+        s.cache.handleFimEccWriteScrub(LineAddr, &pkt);
+        CHECK(s.cache.fimEccFaultMap.empty() == c.gone);
+        CHECK(logged("write-scrub") == c.gone);
+    }
+    {   // A masked store that leaves the faulty byte out.
+        CacheSetup s(true, 0x07);
+        s.fim.injectCacheFault();
+        Packet pkt(std::make_shared<Request>(LineAddr + 4, 4, 0, 0),
+                   MemCmd::WriteReq);
+        pkt.req->enabled = {true, false, true, true};
+        s.cache.handleFimEccWriteScrub(LineAddr, &pkt);
+        CHECK(s.cache.fimEccFaultMap.size() == 1);
+        pkt.req->enabled[1] = true;
+        s.cache.handleFimEccWriteScrub(LineAddr, &pkt);
+        CHECK(s.cache.fimEccFaultMap.empty());
+    }
+    // A dump shows the bits the decoder does not see, and only those.
+    struct { const char *policy; uint8_t mask; bool check; uint8_t wrong; }
+    dumps[] = {
+        {"secded", 0x01, false, 0}, {"secded", 0x03, false, 0},
+        {"secded", 0x07, false, 0x07}, {"parity", 0x01, false, 0},
+        {"parity", 0x03, false, 0x03}, {"secded", 0x01, true, 0x40},
+        {"secded", 0x03, true, 0},
+    };
+    for (const auto &c : dumps) {
+        CacheSetup s(true, c.mask);
+        s.fim.cacheEccPolicy = c.policy;
+        s.fim.checkBitFault = c.check;
+        s.fim.injectCacheFault();
+        uint8_t shown[4] = {0, 0, 0, 0};
+        s.cache.fimShowUnseenError(LineAddr + 4, shown, 4);
+        CHECK(shown[1] == c.wrong && !shown[0] && !shown[2] && !shown[3]);
+        s.cache.fimShowUnseenError(LineAddr + 6, shown, 2);
+        CHECK(!shown[0] && s.cache.fimEccFaultMap.size() == 1);
+    }
+    {   // A level without ECC beside one with it: the cell itself flips.
+        CacheSetup s(true, 0x01);
+        s.fim.cacheEccPolicy = "none";
+        s.fim.injectCacheFault();
+        CHECK(!s.clean() && s.cache.fimEccFaultMap.empty());
+        CHECK(logged("in-place flip"));
     }
     {   // A clean keeps the line and its fault.
         CacheSetup s(true, 0x03);

@@ -1473,11 +1473,25 @@ class BaseCache : public ClockedObject
     void fimShipArrayByte(Addr blkAddr, uint8_t *line,
                           unsigned first, unsigned count);
 
+    /** The bits that a read of the faulty byte returns wrong without an
+     * error: the decoder missed them, or there is no decoder. */
+    static uint8_t fimUnseenWrongBits(const FimEccFaultRecord &rec);
+
     /**
-     * Write-scrub hook: any write to `blkAddr` erases the fault
-     * record (silicon: write regenerates check bits, latent SEU gone).
+     * Put those bits into a copy of [addr, addr + size) (physical), so
+     * a dump shows what a load would read. Leaves the record as it is.
      */
-    void handleFimEccWriteScrub(Addr blkAddr);
+    void fimShowUnseenError(Addr addr, uint8_t *buf, uint64_t size) const;
+
+    /**
+     * Write-scrub hook: erases the fault record if the write removes the
+     * fault.
+     *
+     * @param blkAddr Address of the block.
+     * @param pkt The store, atomic or swap; null when the whole line is
+     * replaced.
+     */
+    void handleFimEccWriteScrub(Addr blkAddr, const PacketPtr pkt = nullptr);
 
     /**
      * Eviction hook: emits latent_clean or latent_dirty if the line

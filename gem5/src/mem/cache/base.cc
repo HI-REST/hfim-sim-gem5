@@ -45,6 +45,7 @@
 
 #include "mem/cache/base.hh"
 
+#include "base/bitfield.hh"
 #include "base/compiler.hh"
 #include "base/logging.hh"
 #include "debug/Cache.hh"
@@ -902,7 +903,7 @@ BaseCache::cmpAndSwap(CacheBlk *blk, PacketPtr pkt)
         // FIM (cmpAndSwap write half): scrub the shadow
         // map after the conditional store lands. Same semantics as
         // any other blk->data mutator.
-        handleFimEccWriteScrub(regenerateBlkAddr(blk));
+        handleFimEccWriteScrub(regenerateBlkAddr(blk), pkt);
 
         if (ppDataUpdate->hasListeners()) {
             data_update.newData = std::vector<uint64_t>(blk->data,
@@ -1213,7 +1214,7 @@ BaseCache::satisfyRequest(PacketPtr pkt, CacheBlk *blk, bool, bool)
 
             // FIM (write half): scrub after the atomic
             // op writes blk_data.
-            handleFimEccWriteScrub(fim_amo_addr);
+            handleFimEccWriteScrub(fim_amo_addr, pkt);
 
             // Inform of this block's data contents update
             if (ppDataUpdate->hasListeners()) {
@@ -1236,10 +1237,9 @@ BaseCache::satisfyRequest(PacketPtr pkt, CacheBlk *blk, bool, bool)
         // Write or WriteLine at the first cache with block in writable state
         if (blk->checkWrite(pkt)) {
             updateBlockData(blk, pkt, true);
-            // FIM: any write to the block scrubs the
-            // shadow-map record. SECDED regenerates check bits over
-            // the whole granule on any write; latent SEU is gone.
-            handleFimEccWriteScrub(regenerateBlkAddr(blk));
+            // FIM: the store may overwrite the faulty byte, or
+            // rewrite its ECC word.
+            handleFimEccWriteScrub(regenerateBlkAddr(blk), pkt);
         }
         // Always mark the line as dirty (and thus transition to the
         // Modified state) even if we are a failed StoreCond so we
@@ -3122,20 +3122,70 @@ BaseCache::fimShipArrayByte(Addr blkAddr, uint8_t *line,
     rec.sent_out = true;
 }
 
-void
-BaseCache::handleFimEccWriteScrub(Addr blkAddr)
+uint8_t
+BaseCache::fimUnseenWrongBits(const FimEccFaultRecord &rec)
 {
-    // Any write to the block overwrites the SRAM cell + regenerates
-    // check bits over the granule (SECDED) - the latent SEU is gone.
-    // Mirror that here by erasing the fault record. Called from every
-    // blk->data mutator: satisfyRequest isWrite/SwapReq/AMO branches,
-    // handleFill, cmpAndSwap. See Alejandro audit, bugs #1-#3, #5.
-    auto it = fimEccFaultMap.find(blkAddr);
-    if (it != fimEccFaultMap.end()) {
-        inform("FIM-ECC write-scrub blkAddr=0x%llx (fault erased by overwrite)",
-               (unsigned long long)blkAddr);
-        fimEccFaultMap.erase(it);
+    const int bits = popCount(rec.bit_mask);
+    const bool parity = rec.policy == "parity";
+    const bool secded = rec.policy == "secded" ||
+        (rec.policy.empty() && rec.ecc_enabled);
+    if (rec.is_check_bit) {
+        // One wrong SECDED check bit: the decoder flips a right data bit
+        // (the same one as applyFimEccDecode).
+        return secded && bits == 1
+            ? 1 << ((rec.byte_offset + rec.bit_mask) & 0x07) : 0;
     }
+    if (parity)
+        return bits % 2 == 0 ? rec.bit_mask : 0;
+    if (secded)
+        return bits >= 3 ? rec.bit_mask : 0;
+    return rec.bit_mask;
+}
+
+void
+BaseCache::fimShowUnseenError(Addr addr, uint8_t *buf, uint64_t size) const
+{
+    for (const auto &entry : fimEccFaultMap) {
+        const Addr byte = entry.first + entry.second.byte_offset;
+        if (byte >= addr && byte < addr + size)
+            buf[byte - addr] ^= fimUnseenWrongBits(entry.second);
+    }
+}
+
+void
+BaseCache::handleFimEccWriteScrub(Addr blkAddr, const PacketPtr pkt)
+{
+    auto it = fimEccFaultMap.find(blkAddr);
+    if (it == fimEccFaultMap.end()) {
+        return;
+    }
+    const FimEccFaultRecord &rec = it->second;
+    // Without a packet the whole line is replaced (a fill, a writeback
+    // from above). A store replaces the bytes it carries, and the check
+    // bits of the 64-bit words they are in.
+    if (pkt) {
+        const unsigned first = pkt->getOffset(blkSize);
+        const unsigned last = first + pkt->getSize() - 1;
+        const bool same_word = rec.byte_offset / 8 >= first / 8 &&
+                               rec.byte_offset / 8 <= last / 8;
+        bool same_byte = rec.byte_offset >= first && rec.byte_offset <= last;
+        if (same_byte && pkt->isMaskedWrite()) {
+            same_byte = pkt->req->getByteEnable()[rec.byte_offset - first];
+        }
+        // A store to a part of the word reads the rest of it first. The
+        // decoder corrects one wrong bit there; more stay in the array.
+        const bool secded = rec.policy == "secded" ||
+            (rec.policy.empty() && rec.ecc_enabled);
+        const bool corrected = secded && popCount(rec.bit_mask) == 1;
+        const bool gone = rec.is_check_bit
+            ? same_word : same_byte || (same_word && corrected);
+        if (!gone) {
+            return;
+        }
+    }
+    inform("FIM-ECC write-scrub blkAddr=0x%llx (fault erased by overwrite)",
+           (unsigned long long)blkAddr);
+    fimEccFaultMap.erase(it);
 }
 
 void
