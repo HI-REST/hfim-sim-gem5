@@ -1030,7 +1030,13 @@ FIMController::injectCacheFault()
         ? cacheByte : random_mt.random<int>(0, blkSize - 1);
 
     uint8_t original = targetBlk->data[offset];
-    uint8_t mask = static_cast<uint8_t>(faultMask & 0xFF);
+    const uint8_t rawMask = static_cast<uint8_t>(faultMask & 0xFF);
+    uint8_t mask = rawMask;
+    if (rawMask == 0) {
+        warn("FIMController: fault mask 0x%016lx has no bit in the byte "
+             "of a cache fault; injection NOT performed.", faultMask);
+        return;
+    }
 
     // The shadow map only knows XOR, so fold the fault MODEL into the
     // mask the shadow map applies. bit_flip keeps the raw mask;
@@ -1038,17 +1044,36 @@ FIMController::injectCacheFault()
     // stuck_at_1 sets only the masked bits that are currently 0. The
     // report's faulty value is then original ^ mask, exactly the byte
     // the ECC decode will present.
-    {
-        uint8_t faulty_byte = applyFaultModelByte(original, mask);
-        mask = static_cast<uint8_t>(original ^ faulty_byte);
-        if (mask == 0) {
-            warn("FIMController: cache %s fault at set=%d way=%d off=%d "
-                 "is a no-op on original=0x%02x (masked bits already at "
-                 "the stuck value); injection NOT performed.",
-                 faultModel.c_str(), targetBlk->getSet(),
-                 targetBlk->getWay(), offset, original);
-            return;
-        }
+    //
+    // A check-bit fault keeps the raw mask under every model. The model
+    // does not store the check bits, so their value is unknown, and the
+    // data byte says nothing about them: a stuck-at there counts as one
+    // that changes every bit of the mask.
+    if (!checkBitFault) {
+        mask = static_cast<uint8_t>(
+            original ^ applyFaultModelByte(original, rawMask));
+    }
+    if (mask == 0) {
+        // A stuck-at whose bits already hold the value. The fault happened
+        // and has no effect, as on a register, a memory word or an invalid
+        // line: report it, leave the array and the shadow map alone.
+        inform("FIM cache %s without effect set=%d way=%d offset=%d "
+               "original=0x%02x inst=%d", faultModel,
+               targetBlk->getSet(), targetBlk->getWay(), offset,
+               (unsigned)original, committedInsts);
+        injected = true;
+        stats.faultsInjected++;
+        stats.instrAtInjection = committedInsts;
+        stats.tickAtInjection = curTick();
+        writeReport("cache[set=" + std::to_string(targetBlk->getSet()) +
+                    ",way=" + std::to_string(targetBlk->getWay()) +
+                    ",off=" + std::to_string(offset) +
+                    (validCount
+                        ? ",valid=" + std::to_string(validCount) + "/" +
+                          std::to_string(lineCount)
+                        : std::string()) + "]",
+                    original, original);
+        return;
     }
 
     // No ECC on the array (the default, and the XuanTie C906 L1): the
