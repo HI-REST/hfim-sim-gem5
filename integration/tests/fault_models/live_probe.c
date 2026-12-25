@@ -45,6 +45,12 @@ int main(void)
     for (long i = 0; i < POOL; i++)
         s += ~pool[i];
 #else
+#ifdef RESIDENT
+    /* The state dump is written when the program ends: print now and end
+     * right after fim_exit, so nothing evicts the line in between. */
+    printf("sum 0\n");
+    fflush(stdout);
+#endif
     for (int i = 0; i < WORDS; i++)
         arr[i] = 3 * i + 1;
 #ifdef CLEAN
@@ -59,13 +65,16 @@ int main(void)
 #ifdef STORE_NEAR
     arr[VICTIM + 1] = 3 * (VICTIM + 1) + 1;     /* same line, same value */
 #endif
-#ifndef RESIDENT                /* else arr is still in the L1D at the end */
+#ifndef RESIDENT
     s += evict();
     for (int i = 0; i < WORDS; i++)
         s += arr[i];
 #endif
 #endif
     fim_exit(0);
+#ifdef RESIDENT
+    asm volatile("li a0, 0\n li a7, 94\n ecall" ::: "a0", "a7");
+#endif
     printf("sum %lu\n", s);
     return 0;
 }
