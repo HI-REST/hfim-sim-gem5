@@ -207,7 +207,6 @@ class FIMController : public ProbeListenerObject
 
     /* ---- DRAM fault injection ---- */
     void injectDramFault();
-    bool eccDetects(int flipped_bits) const;
 
     /* ---- Permanent fault reapplication ---- */
     void reapplyPermanentFault();

@@ -16,8 +16,10 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 
+#include "base/bitfield.hh"
 #include "base/logging.hh"
 #include "base/random.hh"
 #include "base/intmath.hh"
@@ -1531,8 +1533,10 @@ FIMController::injectUltraFault()
  * - row: Row hammer - corrupt entire DRAM row
  * - retention: Data retention error - random bits decay
  *
- * ECC simulation (SECDED): corrects 1-bit errors, detects 2-bit,
- * silent corruption on 3+ bit errors.
+ * ECC (SECDED per 64-bit word, off by default): a word with 1 wrong bit is
+ * corrected and not written; 2 are written and reported as detected; 3 or
+ * more are written and reported as silent. The draws are the same with it
+ * on or off.
  * ================================================================ */
 
 void
@@ -1564,6 +1568,23 @@ FIMController::injectDramFault()
 
     int bitsFlipped = 0;
 
+    // Without ECC the changed byte is written at once. With ECC nothing is
+    // written yet: the bits that change are collected per 64-bit word (word
+    // address -> changed bits), and the code decides below, once the whole
+    // upset is known. A bit hit twice is back at its value, and a bit that
+    // decays to the 0 it already held does not change.
+    std::map<Addr, uint64_t> eccWords;
+    auto writeByte = [&](PacketPtr pkt, Addr addr, uint8_t before,
+                         uint8_t after) {
+        if (dramEccEnabled) {
+            eccWords[addr & ~static_cast<Addr>(7)] ^=
+                static_cast<uint64_t>(before ^ after) << (8 * (addr & 7));
+            return;
+        }
+        pkt->cmd = MemCmd::WriteReq;
+        mem->functionalAccess(pkt);
+    };
+
     if (model == "single_bit") {
         // Standard single-bit upset
         uint8_t buf[1];
@@ -1577,8 +1598,7 @@ FIMController::injectDramFault()
         buf[0] = original ^ (1 << bit);
         bitsFlipped = 1;
 
-        pkt->cmd = MemCmd::WriteReq;
-        mem->functionalAccess(pkt);
+        writeByte(pkt, target, original, buf[0]);
         delete pkt;
 
         DPRINTF(FIM, "DRAM single-bit: addr=0x%016lx byte 0x%02x->0x%02x bit=%d\n",
@@ -1601,8 +1621,7 @@ FIMController::injectDramFault()
         buf[0] = original ^ mask;
         bitsFlipped = dramMultiBitCount;
 
-        pkt->cmd = MemCmd::WriteReq;
-        mem->functionalAccess(pkt);
+        writeByte(pkt, target, original, buf[0]);
         delete pkt;
 
         DPRINTF(FIM, "DRAM MBU(%d): addr=0x%016lx byte 0x%02x->0x%02x mask=0x%02x\n",
@@ -1624,11 +1643,11 @@ FIMController::injectDramFault()
             mem->functionalAccess(pkt);
 
             int bit = random_mt.random<int>(0, 7);
+            const uint8_t before = buf[0];
             buf[0] ^= (1 << bit);
             bitsFlipped++;
 
-            pkt->cmd = MemCmd::WriteReq;
-            mem->functionalAccess(pkt);
+            writeByte(pkt, addr, before, buf[0]);
             delete pkt;
         }
 
@@ -1649,32 +1668,58 @@ FIMController::injectDramFault()
         buf[0] = original & ~(1 << bit);
         bitsFlipped = (original != buf[0]) ? 1 : 0;
 
-        pkt->cmd = MemCmd::WriteReq;
-        mem->functionalAccess(pkt);
+        writeByte(pkt, target, original, buf[0]);
         delete pkt;
 
         DPRINTF(FIM, "DRAM retention: addr=0x%016lx byte 0x%02x->0x%02x (bit %d decayed)\n",
                 target, original, buf[0], bit);
     }
 
-    // ECC simulation
-    if (dramEccEnabled && bitsFlipped > 0) {
-        if (eccDetects(bitsFlipped)) {
-            DPRINTF(FIM, "ECC %s %d-bit error at 0x%016lx\n",
-                    bitsFlipped <= 1 ? "CORRECTED" : "DETECTED", bitsFlipped, target);
-            // For 1-bit: ECC corrects it (undo the fault)
-            // For 2-bit: ECC detects (would trigger trap in real HW)
-            // For 3+: silent corruption (ECC missed it)
-            if (bitsFlipped == 1) {
-                // ECC corrected - mark as injected but note correction
-                inform("FIMController: ECC corrected 1-bit DRAM error at 0x%016lx", target);
-                injected = true;
-                stats.faultsInjected++;
-                stats.instrAtInjection = committedInsts;
-                stats.tickAtInjection = curTick();
-                writeReport(csprintf("dram_ecc_corrected[0x%016lx]", target), 0, 0);
-                return;
+    // SECDED over each 64-bit word: 1 changed bit is corrected on every
+    // read, so the word is left alone; 2 are written and the controller
+    // would flag a read of them; 3 or more are written and go unnoticed.
+    if (dramEccEnabled) {
+        bitsFlipped = 0;
+        bool written = false;
+        for (const auto &entry : eccWords) {
+            const Addr wordAddr = entry.first;
+            const uint64_t changed = entry.second;
+            if (changed == 0)
+                continue;
+            const int bits = popCount(changed);
+            bitsFlipped += bits;
+            const char *verdict = bits == 1 ? "corrected" :
+                                  bits == 2 ? "detected" : "silent";
+            // hfim reads this line; its text is part of the contract.
+            inform("FIM-DRAM-ECC %s bits=%d addr=0x%x",
+                   verdict, bits, wordAddr);
+            if (bits == 1)
+                continue;
+            written = true;
+            for (int i = 0; i < 8; i++) {
+                const uint8_t mask =
+                    static_cast<uint8_t>((changed >> (8 * i)) & 0xFF);
+                if (mask == 0)
+                    continue;
+                uint8_t buf[1];
+                auto req = std::make_shared<Request>(
+                    wordAddr + i, 1, 0, Request::funcRequestorId);
+                PacketPtr pkt = new Packet(req, MemCmd::ReadReq);
+                pkt->dataStatic(buf);
+                mem->functionalAccess(pkt);
+                buf[0] ^= mask;
+                pkt->cmd = MemCmd::WriteReq;
+                mem->functionalAccess(pkt);
+                delete pkt;
             }
+        }
+        if (bitsFlipped > 0 && !written) {
+            injected = true;
+            stats.faultsInjected++;
+            stats.instrAtInjection = committedInsts;
+            stats.tickAtInjection = curTick();
+            writeReport(csprintf("dram_ecc_corrected[0x%016lx]", target), 0, 0);
+            return;
         }
     }
 
@@ -1685,16 +1730,6 @@ FIMController::injectDramFault()
 
     writeReport(csprintf("dram[0x%016lx,model=%s,bits=%d]", target, model, bitsFlipped),
                 0, bitsFlipped);
-}
-
-bool
-FIMController::eccDetects(int flipped_bits) const
-{
-    // SECDED (Single Error Correct, Double Error Detect)
-    // 1 bit: correctable
-    // 2 bits: detectable (but not correctable)
-    // 3+ bits: undetectable (silent corruption)
-    return flipped_bits <= 2;
 }
 
 /* ================================================================
