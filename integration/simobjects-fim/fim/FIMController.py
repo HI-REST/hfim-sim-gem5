@@ -79,7 +79,8 @@ class FIMController(ProbeListenerObject):
     target_name = Param.String("a0",
         "Target register name (ABI name) or cache level")
     fault_mask = Param.UInt64(0,
-        "Bit mask for fault (0 = random single bit)")
+        "Bit mask for fault (0 = random single bit, drawn from a stream "
+        "seeded with inject_at_instruction)")
     fault_size = Param.Int(0,
         "Bytes a memory fault reads and writes (1, 2, 4 or 8), the width "
         "fault_mask lies in. 0 keeps the legacy widths: 8 bytes at the "
@@ -132,7 +133,9 @@ class FIMController(ProbeListenerObject):
     dram_row_size = Param.Int(8192,
         "Row size in bytes for row hammer model")
     dram_ecc_enabled = Param.Bool(False,
-        "Enable ECC simulation (SECDED: corrects 1-bit, detects 2-bit)")
+        "Enable ECC simulation (SECDED per 64-bit word: 1 flipped bit is "
+        "corrected, 2 are detected and 3 or more are silent; detected and "
+        "silent words are written wrong)")
     dram_seed = Param.UInt64(0,
         "Seed of the DRAM injector's draws (address, bits); the campaign "
         "derives it per injection. 0 = seed from inject_at_instruction")

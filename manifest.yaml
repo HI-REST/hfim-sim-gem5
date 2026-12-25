@@ -3,7 +3,7 @@ name: hfim-sim-gem5
 description: >-
   gem5 23.0 (the nv-gem5 fork with NVMain) and HFIM's fault injectors, with
   the classic and the Ruby memory systems; runs gem5-se benchmarks.
-version: 23.8.0            # nv-gem5 v23.0 fork + FIM injector; bump major when the
+version: 23.9.0            # nv-gem5 v23.0 fork + FIM injector; bump major when the
                            # injector contract (report shape, params) changes
                            # 23.0.2: the Ruby route reads a physical address
                            # (was passing a virtual one) and walks past
@@ -126,6 +126,23 @@ version: 23.8.0            # nv-gem5 v23.0 fork + FIM injector; bump major when 
                            # access is the same as on 23.7.0, so 23.7.0
                            # results stay valid for the rows it did not leave
                            # out (docs/d1-single-run.md).
+                           # 23.9.0: results with ECC on differ from 23.8.0. A
+                           # dirty line under cache ECC leaves the cache with its
+                           # wrong byte, uncorrected, on a writeback, a clean or a
+                           # snoop; 23.8.0 sent the right byte. --dram-ecc
+                           # corrects one flipped bit per 64-bit word and logs a
+                           # FIM-DRAM-ECC line per word; 23.8.0 wrote the wrong
+                           # word. A stuck-at cache fault on a bit that already
+                           # holds the value is reported, with original_value
+                           # equal to faulty_value, with ECC on or off; 23.8.0
+                           # wrote no report. The tag, TLB, branch predictor,
+                           # coherence, ROB, rename map and Ruby message buffer
+                           # faults draw from a stream seeded with
+                           # inject_at_instruction; before, every process drew
+                           # the same cells. fim_golden.py and
+                           # fim_inject_ruby.py write the state dump before the
+                           # teardown. Bit flips in a cache without ECC, on SE
+                           # and on the D1 board, are as on 23.8.0.
 core: ">=1.1,<2"           # hfim versions this simulator is built against
 backends: [gem5, gem5-ruby]
 guest_output:              # SE (since 23.5.0): a core that passes `option` to the
@@ -159,10 +176,7 @@ platforms:                 # what each platform's scripts accept; hfim stops a
     # them without it.
 runtime:
   docker:
-    image: hfim-sim-gem5:23.8.0
-    prebuilt:
-      ref: ghcr.io/hi-rest/hfim-sim-gem5@sha256:c56ef0ebac7f1d250573478e2c2427350ea60467cd16e5891bfa7a08d1aa7d81
-      platforms: [linux/amd64, linux/arm64]
+    image: hfim-sim-gem5:23.9.0
     binary:
       gem5: /opt/hfim-sim-gem5/gem5/build/RISCV/gem5.opt
       gem5-ruby: /opt/hfim-sim-gem5/gem5/build/RISCV_MESI_Two_Level/gem5.opt

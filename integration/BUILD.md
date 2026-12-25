@@ -50,7 +50,45 @@ docker run --rm hfim-sim-gem5:latest \
 #    hfim-template-nezha-c906-gem5:
 hfim run campaigns/fibonacci/register.yaml
 # Expected: a mix of masked and sdc rows in injections.csv, not 100% crash.
+
+# 3. The fault models: cache and DRAM ECC, stuck-at, the seeds of the
+#    draws. PASS or FAIL per check, status 1 if one failed. The image
+#    does not carry the tests, so they are mounted.
+docker run --rm \
+  -v "$PWD/integration/tests:/opt/hfim-sim-gem5/integration/tests:ro" \
+  hfim-sim-gem5:<version> python3 \
+  /opt/hfim-sim-gem5/integration/tests/fault_models/check_live.py
 ```
+
+Without a gem5 build, `python3 -m pytest integration/tests/fault_models`
+compiles the injector's and the cache ECC model's own methods against a
+stand-in memory and cache and checks them. It needs a C++17 compiler.
+
+## What the ECC models do
+
+**Cache (`--cache-ecc`).** The fault stays in the array until the line is
+written or leaves. A CPU read passes the decoder: SECDED corrects one bit
+and detects two, parity detects an odd number. A detected error is logged
+as `FIM-ECC detected` or `FIM-ECC parity_detected` and then ends gem5 on
+the assertion `isResponse()` in `packet.hh` (exit 134). A dirty line that
+leaves the cache carries its wrong byte uncorrected.
+
+**DRAM (`--dram-ecc`).** The flipped bits are counted per 64-bit word
+before anything is written:
+
+| Bits in the word | Memory | Log line |
+|---|---|---|
+| 1 | unchanged | `FIM-DRAM-ECC corrected bits=1 addr=0x<word>` |
+| 2 | written wrong | `FIM-DRAM-ECC detected bits=2 addr=0x<word>` |
+| 3 or more | written wrong | `FIM-DRAM-ECC silent bits=N addr=0x<word>` |
+
+When every changed word was corrected, the report's target is
+`dram_ecc_corrected[...]`.
+
+**Stuck-at in a cache.** If the bit already holds the value, the array
+stays as it is and the report has equal `original_value` and
+`faulty_value`. The values of the check bits are not modelled, so a
+stuck-at on a check bit always counts as a changed bit.
 
 ## Notes
 
