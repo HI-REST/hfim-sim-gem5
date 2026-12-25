@@ -189,35 +189,34 @@ FIMController::FIMController(const Params &p)
 
     // Generate random single-bit mask if none specified.
     //
-    // This fallback draws from the GLOBAL random_mt, which every
-    // fresh gem5 process seeds identically - so across a campaign of
-    // one-subprocess-per-injection runs the "random" bit is the SAME bit
-    // every time (0x40 observed), while the Python faultlist reports a
-    // varied bit_position. The launcher is expected to pass the
-    // faultlist's mask; when it does not, say so loudly and stamp the
-    // report so the mismatch is visible in the artifacts.
+    // The launcher is expected to pass the faultlist's mask; when it does
+    // not, the bit here is not the bit_position the faultlist reports, so
+    // say so and stamp the report. The draw has its own generator, seeded
+    // per injection: every gem5 process starts random_mt from the same
+    // seed, which gave every injection of a campaign the same bit.
     maskSource = "explicit";
     if (faultMask == 0) {
         maskSource = "rng_fallback";
+        Random maskRng(static_cast<uint32_t>(injectAtInstruction));
         if (faultType == "register") {
-            int bit = random_mt.random<int>(0, REGISTER_WIDTH_BITS - 1);
+            int bit = maskRng.random<int>(0, REGISTER_WIDTH_BITS - 1);
             faultMask = uint64_t(1) << bit;
         } else if (faultType == "memory" && faultSize >= 1 && faultSize <= 8) {
             // A sized memory fault draws inside its bytes. Without
             // --fault-size the legacy one-byte domain stays, so an older
             // launcher draws the bit it always drew (an invalid size is
             // refused in init(), and never shifts past 63 here).
-            int bit = random_mt.random<int>(0, 8 * faultSize - 1);
+            int bit = maskRng.random<int>(0, 8 * faultSize - 1);
             faultMask = uint64_t(1) << bit;
         } else {
-            int bit = random_mt.random<int>(0, BYTE_WIDTH_BITS - 1);
+            int bit = maskRng.random<int>(0, BYTE_WIDTH_BITS - 1);
             faultMask = uint64_t(1) << bit;
         }
         warn("FIMController: fault_mask=0 for fault_type=%s; drew "
-             "0x%016lx from the default-seeded global RNG. Every fresh "
-             "gem5 process draws the SAME bit - pass --fault-mask from the "
-             "faultlist for a real sweep (injection_report.json carries "
-             "mask_source=rng_fallback).", faultType, faultMask);
+             "0x%016lx from a stream seeded by inject_at_instruction. "
+             "Pass --fault-mask from the faultlist to choose the bit "
+             "(injection_report.json carries mask_source=rng_fallback).",
+             faultType, faultMask);
         DPRINTF(FIM, "Generated random fault mask: 0x%016lx\n", faultMask);
     }
 }
@@ -785,6 +784,8 @@ FIMController::injectRubyControllerFault()
         // matched our target_addr.
         PacketPtr wr_pkt = new Packet(req, MemCmd::WriteReq);
         // Use buf as-is (zeroed) with one bit set as the fault mask.
+        // Seeded per injection, as in injectCacheFault.
+        random_mt.init(static_cast<uint32_t>(injectAtInstruction));
         int byte_off = random_mt.random<int>(0, block_bytes - 1);
         buf[byte_off] = static_cast<uint8_t>(faultMask & 0xff);
         wr_pkt->dataStatic(buf.data());
@@ -1466,6 +1467,11 @@ FIMController::injectUltraFault()
         return;
     }
     ultraAttempted = true;
+
+    // Whatever the target draws (the register, the line, the bit) comes
+    // from a stream seeded per injection, as in injectCacheFault:
+    // random_mt starts from the same seed in every gem5 process.
+    random_mt.init(static_cast<uint32_t>(injectAtInstruction));
 
     // Derive the physical-address width for targets whose
     // sane flip range depends on it (TLB PPNs). Cache-tag targets
