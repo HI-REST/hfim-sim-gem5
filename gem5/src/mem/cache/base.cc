@@ -1200,7 +1200,12 @@ BaseCache::satisfyRequest(PacketPtr pkt, CacheBlk *blk, bool, bool)
             Addr fim_amo_addr = regenerateBlkAddr(blk);
             auto fim_amo_it = fimEccFaultMap.find(fim_amo_addr);
             if (fim_amo_it != fimEccFaultMap.end()) {
-                applyFimEccDecode(pkt, blk, fim_amo_it->second);
+                // The operation works on what the decoder hands out, as
+                // the register does: a wrong byte the ECC let through
+                // goes into the result that is stored.
+                if (applyFimEccDecode(pkt, blk, fim_amo_it->second)) {
+                    pkt->writeData(blk_data);
+                }
             }
 
             // execute AMO operation
@@ -1853,14 +1858,16 @@ BaseCache::writebackBlk(CacheBlk *blk)
 
     pkt->allocate();
 
-    // FIM: dirty writeback eviction. If the block carries a FIM
-    // ECC fault record that was never read, emit a latent_dirty marker.
-    // The corrupted bytes still ship downstream (Liu et al. 2022:
-    // writeback path does NOT re-check ECC; this is the propagation
-    // channel by which L1 faults reach L2/DRAM with stale check bits).
-    handleFimEccEviction(regenerateBlkAddr(blk), /*dirty=*/true);
-
     pkt->setDataFromBlock(blk->data, blkSize);
+
+    // FIM: the writeback path does NOT check the ECC (Liu et al. 2022),
+    // so the wrong byte goes to the next level, also one that a read
+    // found before and corrected on the fly: the array still holds it.
+    // The line leaves the cache here, so the record is erased, with a
+    // latent_dirty marker if the fault was never read.
+    const Addr fim_blk_addr = regenerateBlkAddr(blk);
+    fimShipArrayByte(fim_blk_addr, pkt->getPtr<uint8_t>(), 0, blkSize);
+    handleFimEccEviction(fim_blk_addr, /*dirty=*/true);
 
     // When a block is compressed, it must first be decompressed before being
     // sent for writeback.
@@ -1906,6 +1913,11 @@ BaseCache::writecleanBlk(CacheBlk *blk, Request::Flags dest, PacketId id)
 
     pkt->allocate();
     pkt->setDataFromBlock(blk->data, blkSize);
+
+    // FIM: as in writebackBlk, but the line stays in this cache with the
+    // fault in its array, so the record stays too.
+    fimShipArrayByte(regenerateBlkAddr(blk), pkt->getPtr<uint8_t>(),
+                     0, blkSize);
 
     // When a block is compressed, it must first be decompressed before being
     // sent for writeback.
@@ -1972,7 +1984,18 @@ BaseCache::writebackVisitor(CacheBlk &blk)
         }
 
         Packet packet(request, MemCmd::WriteReq);
-        packet.dataStatic(blk.data);
+        // FIM: this write carries the array's bytes as writecleanBlk
+        // does. The packet points at the data, so a line with a fault
+        // record is sent from a copy.
+        std::vector<uint8_t> fim_line;
+        const Addr fim_blk_addr = regenerateBlkAddr(&blk);
+        if (fimEccFaultMap.count(fim_blk_addr)) {
+            fim_line.assign(blk.data, blk.data + blkSize);
+            fimShipArrayByte(fim_blk_addr, fim_line.data(), 0, blkSize);
+            packet.dataStatic(fim_line.data());
+        } else {
+            packet.dataStatic(blk.data);
+        }
 
         memSidePort.sendFunctional(&packet);
 
@@ -3083,6 +3106,23 @@ BaseCache::applyFimEccDecode(PacketPtr pkt, CacheBlk *blk,
 }
 
 void
+BaseCache::fimShipArrayByte(Addr blkAddr, uint8_t *line,
+                            unsigned first, unsigned count)
+{
+    auto it = fimEccFaultMap.find(blkAddr);
+    if (it == fimEccFaultMap.end()) {
+        return;
+    }
+    FimEccFaultRecord &rec = it->second;
+    if (rec.is_check_bit || rec.byte_offset < first ||
+        rec.byte_offset >= first + count) {
+        return;
+    }
+    line[rec.byte_offset] ^= rec.bit_mask;
+    rec.sent_out = true;
+}
+
+void
 BaseCache::handleFimEccWriteScrub(Addr blkAddr)
 {
     // Any write to the block overwrites the SRAM cell + regenerates
@@ -3119,7 +3159,7 @@ BaseCache::fimDrainEccFaults()
         }
         inform("FIM-ECC latent_%s at 0x%llx offset=%u mask=0x%02x "
                "(end-of-sim drain; never read, never evicted)",
-               rec.dirty_at_injection ? "dirty" : "clean",
+               (rec.dirty_at_injection || rec.sent_out) ? "dirty" : "clean",
                (unsigned long long)entry.first,
                rec.byte_offset, rec.bit_mask);
     }
@@ -3134,6 +3174,9 @@ BaseCache::handleFimEccEviction(Addr blkAddr, bool dirty)
         return;
     }
     const FimEccFaultRecord &rec = it->second;
+    // A clean line whose wrong byte was already sent to another level or
+    // cache did not take the fault with it.
+    dirty = dirty || rec.sent_out;
     if (!rec.read_after_injection) {
         // Line is leaving the cache without the fault ever being
         // consumed. Emit a marker the FIMController can surface.

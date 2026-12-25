@@ -48,6 +48,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <vector>
 
 #include "base/compiler.hh"
 #include "base/logging.hh"
@@ -1270,14 +1271,28 @@ Cache::handleSnoop(PacketPtr pkt, CacheBlk *blk, bool is_timing,
                  "%s is passing a Modified line through %s, "
                  "but keeping the block", name(), pkt->print());
 
+        // FIM: a snoop is answered from the array without an ECC decode,
+        // as a writeback is. A line with a fault record is supplied from
+        // a copy with the wrong byte in it.
+        const uint8_t *supply_data = blk->data;
+        std::vector<uint8_t> fim_line;
+        const Addr fim_blk_addr = regenerateBlkAddr(blk);
+        if (pkt->isRead() && fimEccFaultMap.count(fim_blk_addr)) {
+            fim_line.assign(blk->data, blk->data + blkSize);
+            fimShipArrayByte(fim_blk_addr, fim_line.data(),
+                             pkt->getOffset(blkSize), pkt->getSize());
+            supply_data = fim_line.data();
+        }
+
         if (is_timing) {
-            doTimingSupplyResponse(pkt, blk->data, is_deferred, pending_inval);
+            doTimingSupplyResponse(pkt, supply_data, is_deferred,
+                                   pending_inval);
         } else {
             pkt->makeAtomicResponse();
             // packets such as upgrades do not actually have any data
             // payload
             if (pkt->hasData())
-                pkt->setDataFromBlock(blk->data, blkSize);
+                pkt->setDataFromBlock(supply_data, blkSize);
         }
 
         // When a block is compressed, it must first be decompressed before
