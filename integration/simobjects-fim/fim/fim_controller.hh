@@ -72,7 +72,7 @@ class FIMController : public ProbeListenerObject
     // Where faultMask came from. "explicit" when the
     // Python launcher passed a nonzero --fault-mask (the faultlist's
     // bit_position), "rng_fallback" when the constructor drew one from
-    // gem5's default-seeded random_mt. Emitted in injection_report.json
+    // a stream seeded by injectAtInstruction. Emitted in injection_report.json
     // so injections.csv and the report can never silently disagree.
     std::string maskSource;
     const std::string faultModel;
@@ -207,7 +207,6 @@ class FIMController : public ProbeListenerObject
 
     /* ---- DRAM fault injection ---- */
     void injectDramFault();
-    bool eccDetects(int flipped_bits) const;
 
     /* ---- Permanent fault reapplication ---- */
     void reapplyPermanentFault();
@@ -230,6 +229,7 @@ class FIMController : public ProbeListenerObject
     void writeReport(const std::string &targetDesc,
                      uint64_t original, uint64_t faulty) const;
     void dumpState() const;
+    void readAsLoads(Addr addr, uint8_t *buf, uint64_t size) const;
     void dumpStateOnce();
 
     /* ---- Statistics ---- */

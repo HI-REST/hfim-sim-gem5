@@ -57,12 +57,16 @@ None of these is upstream. A refresh from upstream must keep them.
   cache tags.
 - **Cache ECC model (`src/mem/cache/base.{cc,hh}`).** A shadow map of
   injected faults per block (`FimEccFaultRecord`, `fimEccFaultMap`),
-  filled by `registerFimEccFault()` and consulted on every read path
-  (`applyFimEccDecode()`), scrubbed on writes
+  filled by `registerFimEccFault()` and consulted when the CPU or the
+  cache above reads (`applyFimEccDecode()`), scrubbed on writes
   (`handleFimEccWriteScrub()`), reported on eviction
   (`handleFimEccEviction()`) and drained at the end of a run
   (`fimDrainEccFaults()`); `fimGetBlockAddr()` exposes a block's
-  address.
+  address. Data that leaves the cache does not pass the decoder:
+  `fimShipArrayByte()` puts the wrong byte in the copy that a
+  writeback, a clean, a checkpoint's memory write or a snoop response
+  sends (`src/mem/cache/cache.cc` for the snoop). The next level holds
+  it as ordinary data.
 - **Tag-array parity (`src/mem/cache/tags/base.{cc,hh}`).** Tag faults
   registered by set and way (`registerFimTagFault()`), applied when a
   lookup reads the stored tag, and drained at the end of a run

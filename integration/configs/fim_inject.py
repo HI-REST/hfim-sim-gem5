@@ -260,6 +260,9 @@ def main():
             cache_map["l1i"] = cpu.icache
         if hasattr(system, "l2cache"):
             cache_map["l2"] = system.l2cache
+        # The dump reads the observable variables as loads would.
+        if "l1d" in cache_map:
+            system.fim_controller.observe_cache = cache_map["l1d"]
 
         target_lower = args.fault_target.lower()
         if target_lower in cache_map:

@@ -142,6 +142,13 @@ def main():
     # See fim_inject.py - explicit stats dump to survive gem5 v23 SE teardown crash.
     m5.stats.dump()
 
+    # Write the state dump now, as fim_inject.py does: it is a C++ exit
+    # callback, and the SE teardown can crash before gem5's atexit handler
+    # calls it. doExitCleanup empties the callback list, so that handler
+    # finds nothing left to run.
+    import _m5.core
+    _m5.core.doExitCleanup()
+
 
 if __name__ == "__m5_main__":
     main()

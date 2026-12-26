@@ -1386,10 +1386,14 @@ class BaseCache : public ClockedObject
     //     ECC decode oracle runs against the response packet. The
     //     cache array stays corrupted; the decoder output is what the
     //     CPU sees (silicon-faithful: sense-amp -> ECC decoder -> bus).
-    //   - evictBlock() / writebackBlk(): if the line leaves the cache
-    //     with a fault record still present, emit a latent_clean or
-    //     latent_dirty marker and ship the corrupted bytes downstream
-    //     (Liu et al. 2022 deferred-writeback model).
+    //   - writebackBlk() / writecleanBlk() / writebackVisitor() and a
+    //     snoop this cache answers: the array is read out without an ECC
+    //     decode, so fimShipArrayByte() puts the wrong byte into the
+    //     data that is sent (Liu et al. 2022 deferred-writeback model).
+    //     blk->data itself always holds the right byte.
+    //   - evictBlock() / invalidateBlock(): if the line leaves the cache
+    //     with a fault record that was never read, emit a latent_clean
+    //     or latent_dirty marker, and erase the record.
     //
     // ECC engagement is gated by the FIMController's cache_ecc_enabled
     // Param, mirrored into fimEccEnabled at registration time. When
@@ -1411,6 +1415,10 @@ class BaseCache : public ClockedObject
         // "secded" = correct 1-bit, detect 2-bit, silent 3+.
         // "none" = decoder no-op (corruption flows through).
         std::string policy;
+        // The wrong byte was sent to another level or cache while the
+        // line stayed here (a clean, a snoop). When the line leaves
+        // later, the fault is latent_dirty even if the line is clean.
+        bool sent_out = false;
     };
 
     // Keyed by block address (regenerateBlkAddr).
@@ -1452,10 +1460,38 @@ class BaseCache : public ClockedObject
                            FimEccFaultRecord &rec);
 
     /**
-     * Write-scrub hook: any write to `blkAddr` erases the fault
-     * record (silicon: write regenerates check bits, latent SEU gone).
+     * Put the wrong byte into a copy of the line that leaves the cache
+     * without an ECC decode, and note in the record that it left. Does
+     * nothing without a record, for a check-bit fault (the data is
+     * right), or when the byte is not among the ones sent.
+     *
+     * @param blkAddr Address of the block.
+     * @param line A copy of the whole line, never blk->data.
+     * @param first First byte of the line that is sent.
+     * @param count Number of bytes sent.
      */
-    void handleFimEccWriteScrub(Addr blkAddr);
+    void fimShipArrayByte(Addr blkAddr, uint8_t *line,
+                          unsigned first, unsigned count);
+
+    /** The bits that a read of the faulty byte returns wrong without an
+     * error: the decoder missed them, or there is no decoder. */
+    static uint8_t fimUnseenWrongBits(const FimEccFaultRecord &rec);
+
+    /**
+     * Put those bits into a copy of [addr, addr + size) (physical), so
+     * a dump shows what a load would read. Leaves the record as it is.
+     */
+    void fimShowUnseenError(Addr addr, uint8_t *buf, uint64_t size) const;
+
+    /**
+     * Write-scrub hook: erases the fault record if the write removes the
+     * fault.
+     *
+     * @param blkAddr Address of the block.
+     * @param pkt The store, atomic or swap; null when the whole line is
+     * replaced.
+     */
+    void handleFimEccWriteScrub(Addr blkAddr, const PacketPtr pkt = nullptr);
 
     /**
      * Eviction hook: emits latent_clean or latent_dirty if the line

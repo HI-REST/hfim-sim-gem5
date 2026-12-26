@@ -16,8 +16,10 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 
+#include "base/bitfield.hh"
 #include "base/logging.hh"
 #include "base/random.hh"
 #include "base/intmath.hh"
@@ -187,35 +189,34 @@ FIMController::FIMController(const Params &p)
 
     // Generate random single-bit mask if none specified.
     //
-    // This fallback draws from the GLOBAL random_mt, which every
-    // fresh gem5 process seeds identically - so across a campaign of
-    // one-subprocess-per-injection runs the "random" bit is the SAME bit
-    // every time (0x40 observed), while the Python faultlist reports a
-    // varied bit_position. The launcher is expected to pass the
-    // faultlist's mask; when it does not, say so loudly and stamp the
-    // report so the mismatch is visible in the artifacts.
+    // The launcher is expected to pass the faultlist's mask; when it does
+    // not, the bit here is not the bit_position the faultlist reports, so
+    // say so and stamp the report. The draw has its own generator, seeded
+    // per injection: every gem5 process starts random_mt from the same
+    // seed, which gave every injection of a campaign the same bit.
     maskSource = "explicit";
     if (faultMask == 0) {
         maskSource = "rng_fallback";
+        Random maskRng(static_cast<uint32_t>(injectAtInstruction));
         if (faultType == "register") {
-            int bit = random_mt.random<int>(0, REGISTER_WIDTH_BITS - 1);
+            int bit = maskRng.random<int>(0, REGISTER_WIDTH_BITS - 1);
             faultMask = uint64_t(1) << bit;
         } else if (faultType == "memory" && faultSize >= 1 && faultSize <= 8) {
             // A sized memory fault draws inside its bytes. Without
             // --fault-size the legacy one-byte domain stays, so an older
             // launcher draws the bit it always drew (an invalid size is
             // refused in init(), and never shifts past 63 here).
-            int bit = random_mt.random<int>(0, 8 * faultSize - 1);
+            int bit = maskRng.random<int>(0, 8 * faultSize - 1);
             faultMask = uint64_t(1) << bit;
         } else {
-            int bit = random_mt.random<int>(0, BYTE_WIDTH_BITS - 1);
+            int bit = maskRng.random<int>(0, BYTE_WIDTH_BITS - 1);
             faultMask = uint64_t(1) << bit;
         }
         warn("FIMController: fault_mask=0 for fault_type=%s; drew "
-             "0x%016lx from the default-seeded global RNG. Every fresh "
-             "gem5 process draws the SAME bit - pass --fault-mask from the "
-             "faultlist for a real sweep (injection_report.json carries "
-             "mask_source=rng_fallback).", faultType, faultMask);
+             "0x%016lx from a stream seeded by inject_at_instruction. "
+             "Pass --fault-mask from the faultlist to choose the bit "
+             "(injection_report.json carries mask_source=rng_fallback).",
+             faultType, faultMask);
         DPRINTF(FIM, "Generated random fault mask: 0x%016lx\n", faultMask);
     }
 }
@@ -783,6 +784,8 @@ FIMController::injectRubyControllerFault()
         // matched our target_addr.
         PacketPtr wr_pkt = new Packet(req, MemCmd::WriteReq);
         // Use buf as-is (zeroed) with one bit set as the fault mask.
+        // Seeded per injection, as in injectCacheFault.
+        random_mt.init(static_cast<uint32_t>(injectAtInstruction));
         int byte_off = random_mt.random<int>(0, block_bytes - 1);
         buf[byte_off] = static_cast<uint8_t>(faultMask & 0xff);
         wr_pkt->dataStatic(buf.data());
@@ -1028,7 +1031,13 @@ FIMController::injectCacheFault()
         ? cacheByte : random_mt.random<int>(0, blkSize - 1);
 
     uint8_t original = targetBlk->data[offset];
-    uint8_t mask = static_cast<uint8_t>(faultMask & 0xFF);
+    const uint8_t rawMask = static_cast<uint8_t>(faultMask & 0xFF);
+    uint8_t mask = rawMask;
+    if (rawMask == 0) {
+        warn("FIMController: fault mask 0x%016lx has no bit in the byte "
+             "of a cache fault; injection NOT performed.", faultMask);
+        return;
+    }
 
     // The shadow map only knows XOR, so fold the fault MODEL into the
     // mask the shadow map applies. bit_flip keeps the raw mask;
@@ -1036,17 +1045,36 @@ FIMController::injectCacheFault()
     // stuck_at_1 sets only the masked bits that are currently 0. The
     // report's faulty value is then original ^ mask, exactly the byte
     // the ECC decode will present.
-    {
-        uint8_t faulty_byte = applyFaultModelByte(original, mask);
-        mask = static_cast<uint8_t>(original ^ faulty_byte);
-        if (mask == 0) {
-            warn("FIMController: cache %s fault at set=%d way=%d off=%d "
-                 "is a no-op on original=0x%02x (masked bits already at "
-                 "the stuck value); injection NOT performed.",
-                 faultModel.c_str(), targetBlk->getSet(),
-                 targetBlk->getWay(), offset, original);
-            return;
-        }
+    //
+    // A check-bit fault keeps the raw mask under every model. The model
+    // does not store the check bits, so their value is unknown, and the
+    // data byte says nothing about them: a stuck-at there counts as one
+    // that changes every bit of the mask.
+    if (!checkBitFault) {
+        mask = static_cast<uint8_t>(
+            original ^ applyFaultModelByte(original, rawMask));
+    }
+    if (mask == 0) {
+        // A stuck-at whose bits already hold the value. The fault happened
+        // and has no effect, as on a register, a memory word or an invalid
+        // line: report it, leave the array and the shadow map alone.
+        inform("FIM cache %s without effect set=%d way=%d offset=%d "
+               "original=0x%02x inst=%d", faultModel,
+               targetBlk->getSet(), targetBlk->getWay(), offset,
+               (unsigned)original, committedInsts);
+        injected = true;
+        stats.faultsInjected++;
+        stats.instrAtInjection = committedInsts;
+        stats.tickAtInjection = curTick();
+        writeReport("cache[set=" + std::to_string(targetBlk->getSet()) +
+                    ",way=" + std::to_string(targetBlk->getWay()) +
+                    ",off=" + std::to_string(offset) +
+                    (validCount
+                        ? ",valid=" + std::to_string(validCount) + "/" +
+                          std::to_string(lineCount)
+                        : std::string()) + "]",
+                    original, original);
+        return;
     }
 
     // No ECC on the array (the default, and the XuanTie C906 L1): the
@@ -1054,12 +1082,11 @@ FIMController::injectCacheFault()
     // Every later read of that byte sees it; a write to that byte
     // overwrites it, a write to any other byte of the line leaves it; a
     // clean eviction drops it; a dirty writeback carries it to the next
-    // level. The shadow map below does none of the last three: it is
-    // erased by a write to any byte of the line, and a dirty writeback
-    // ships blk->data, which it never touched, so the upset never left
-    // the cache.
-    const bool eccOff = !cacheEccEnabled && !checkBitFault &&
-        (cacheEccPolicy.empty() || cacheEccPolicy == "none");
+    // level. Policy "none" is a level without ECC, also when
+    // cache_ecc_enabled protects another one.
+    const bool eccOff = !checkBitFault &&
+        (cacheEccPolicy == "none" ||
+         (cacheEccPolicy.empty() && !cacheEccEnabled));
     if (eccOff) {
         Addr blkAddr = targetCache->fimGetBlockAddr(targetBlk);
         bool dirtyAtInj = targetBlk->isSet(CacheBlk::DirtyBit);
@@ -1440,6 +1467,11 @@ FIMController::injectUltraFault()
     }
     ultraAttempted = true;
 
+    // Whatever the target draws (the register, the line, the bit) comes
+    // from a stream seeded per injection, as in injectCacheFault:
+    // random_mt starts from the same seed in every gem5 process.
+    random_mt.init(static_cast<uint32_t>(injectAtInstruction));
+
     // Derive the physical-address width for targets whose
     // sane flip range depends on it (TLB PPNs). Cache-tag targets
     // self-derive their width via extractTag(). Falls back to 48 bits
@@ -1531,8 +1563,10 @@ FIMController::injectUltraFault()
  * - row: Row hammer - corrupt entire DRAM row
  * - retention: Data retention error - random bits decay
  *
- * ECC simulation (SECDED): corrects 1-bit errors, detects 2-bit,
- * silent corruption on 3+ bit errors.
+ * ECC (SECDED per 64-bit word, off by default): a word with 1 wrong bit is
+ * corrected and not written; 2 are written and reported as detected; 3 or
+ * more are written and reported as silent. The draws are the same with it
+ * on or off.
  * ================================================================ */
 
 void
@@ -1564,6 +1598,23 @@ FIMController::injectDramFault()
 
     int bitsFlipped = 0;
 
+    // Without ECC the changed byte is written at once. With ECC nothing is
+    // written yet: the bits that change are collected per 64-bit word (word
+    // address -> changed bits), and the code decides below, once the whole
+    // upset is known. A bit hit twice is back at its value, and a bit that
+    // decays to the 0 it already held does not change.
+    std::map<Addr, uint64_t> eccWords;
+    auto writeByte = [&](PacketPtr pkt, Addr addr, uint8_t before,
+                         uint8_t after) {
+        if (dramEccEnabled) {
+            eccWords[addr & ~static_cast<Addr>(7)] ^=
+                static_cast<uint64_t>(before ^ after) << (8 * (addr & 7));
+            return;
+        }
+        pkt->cmd = MemCmd::WriteReq;
+        mem->functionalAccess(pkt);
+    };
+
     if (model == "single_bit") {
         // Standard single-bit upset
         uint8_t buf[1];
@@ -1577,8 +1628,7 @@ FIMController::injectDramFault()
         buf[0] = original ^ (1 << bit);
         bitsFlipped = 1;
 
-        pkt->cmd = MemCmd::WriteReq;
-        mem->functionalAccess(pkt);
+        writeByte(pkt, target, original, buf[0]);
         delete pkt;
 
         DPRINTF(FIM, "DRAM single-bit: addr=0x%016lx byte 0x%02x->0x%02x bit=%d\n",
@@ -1601,8 +1651,7 @@ FIMController::injectDramFault()
         buf[0] = original ^ mask;
         bitsFlipped = dramMultiBitCount;
 
-        pkt->cmd = MemCmd::WriteReq;
-        mem->functionalAccess(pkt);
+        writeByte(pkt, target, original, buf[0]);
         delete pkt;
 
         DPRINTF(FIM, "DRAM MBU(%d): addr=0x%016lx byte 0x%02x->0x%02x mask=0x%02x\n",
@@ -1624,11 +1673,11 @@ FIMController::injectDramFault()
             mem->functionalAccess(pkt);
 
             int bit = random_mt.random<int>(0, 7);
+            const uint8_t before = buf[0];
             buf[0] ^= (1 << bit);
             bitsFlipped++;
 
-            pkt->cmd = MemCmd::WriteReq;
-            mem->functionalAccess(pkt);
+            writeByte(pkt, addr, before, buf[0]);
             delete pkt;
         }
 
@@ -1649,32 +1698,58 @@ FIMController::injectDramFault()
         buf[0] = original & ~(1 << bit);
         bitsFlipped = (original != buf[0]) ? 1 : 0;
 
-        pkt->cmd = MemCmd::WriteReq;
-        mem->functionalAccess(pkt);
+        writeByte(pkt, target, original, buf[0]);
         delete pkt;
 
         DPRINTF(FIM, "DRAM retention: addr=0x%016lx byte 0x%02x->0x%02x (bit %d decayed)\n",
                 target, original, buf[0], bit);
     }
 
-    // ECC simulation
-    if (dramEccEnabled && bitsFlipped > 0) {
-        if (eccDetects(bitsFlipped)) {
-            DPRINTF(FIM, "ECC %s %d-bit error at 0x%016lx\n",
-                    bitsFlipped <= 1 ? "CORRECTED" : "DETECTED", bitsFlipped, target);
-            // For 1-bit: ECC corrects it (undo the fault)
-            // For 2-bit: ECC detects (would trigger trap in real HW)
-            // For 3+: silent corruption (ECC missed it)
-            if (bitsFlipped == 1) {
-                // ECC corrected - mark as injected but note correction
-                inform("FIMController: ECC corrected 1-bit DRAM error at 0x%016lx", target);
-                injected = true;
-                stats.faultsInjected++;
-                stats.instrAtInjection = committedInsts;
-                stats.tickAtInjection = curTick();
-                writeReport(csprintf("dram_ecc_corrected[0x%016lx]", target), 0, 0);
-                return;
+    // SECDED over each 64-bit word: 1 changed bit is corrected on every
+    // read, so the word is left alone; 2 are written and the controller
+    // would flag a read of them; 3 or more are written and go unnoticed.
+    if (dramEccEnabled) {
+        bitsFlipped = 0;
+        bool written = false;
+        for (const auto &entry : eccWords) {
+            const Addr wordAddr = entry.first;
+            const uint64_t changed = entry.second;
+            if (changed == 0)
+                continue;
+            const int bits = popCount(changed);
+            bitsFlipped += bits;
+            const char *verdict = bits == 1 ? "corrected" :
+                                  bits == 2 ? "detected" : "silent";
+            // hfim reads this line; its text is part of the contract.
+            inform("FIM-DRAM-ECC %s bits=%d addr=0x%x",
+                   verdict, bits, wordAddr);
+            if (bits == 1)
+                continue;
+            written = true;
+            for (int i = 0; i < 8; i++) {
+                const uint8_t mask =
+                    static_cast<uint8_t>((changed >> (8 * i)) & 0xFF);
+                if (mask == 0)
+                    continue;
+                uint8_t buf[1];
+                auto req = std::make_shared<Request>(
+                    wordAddr + i, 1, 0, Request::funcRequestorId);
+                PacketPtr pkt = new Packet(req, MemCmd::ReadReq);
+                pkt->dataStatic(buf);
+                mem->functionalAccess(pkt);
+                buf[0] ^= mask;
+                pkt->cmd = MemCmd::WriteReq;
+                mem->functionalAccess(pkt);
+                delete pkt;
             }
+        }
+        if (bitsFlipped > 0 && !written) {
+            injected = true;
+            stats.faultsInjected++;
+            stats.instrAtInjection = committedInsts;
+            stats.tickAtInjection = curTick();
+            writeReport(csprintf("dram_ecc_corrected[0x%016lx]", target), 0, 0);
+            return;
         }
     }
 
@@ -1685,16 +1760,6 @@ FIMController::injectDramFault()
 
     writeReport(csprintf("dram[0x%016lx,model=%s,bits=%d]", target, model, bitsFlipped),
                 0, bitsFlipped);
-}
-
-bool
-FIMController::eccDetects(int flipped_bits) const
-{
-    // SECDED (Single Error Correct, Double Error Detect)
-    // 1 bit: correctable
-    // 2 bits: detectable (but not correctable)
-    // 3+ bits: undetectable (silent corruption)
-    return flipped_bits <= 2;
 }
 
 /* ================================================================
@@ -1756,6 +1821,21 @@ readThroughCache(BaseCache *cache, Addr addr, uint8_t *buf, uint64_t size)
             std::memcpy(buf + done, blk->data + offset, n);
         done += n;
     }
+}
+
+/* Replace buf, read from physical [addr, addr+size), with what loads of
+ * the program would return: the L1D's bytes where it holds the line, and
+ * a wrong byte that the cache ECC of the faulted level does not see. */
+void
+FIMController::readAsLoads(Addr addr, uint8_t *buf, uint64_t size) const
+{
+    // A line the L1D holds hides the faulted copy in the L2.
+    if (faultType == "cache" && targetCache && targetName == "l2")
+        targetCache->fimShowUnseenError(addr, buf, size);
+    if (observeCache)
+        readThroughCache(observeCache, addr, buf, size);
+    if (faultType == "cache" && targetCache && targetName == "l1d")
+        targetCache->fimShowUnseenError(addr, buf, size);
 }
 
 void
@@ -1880,8 +1960,7 @@ FIMController::dumpState() const
                 // it and the memory overwrites the bytes), which hides an
                 // upset in that line. A load reads the line: take the
                 // bytes of every valid L1D line the variable spans.
-                if (observeCache)
-                    readThroughCache(observeCache, addr, buf.data(), size);
+                readAsLoads(addr, buf.data(), size);
                 // A committed store can still be waiting for either
                 // a cache or uncached memory. Overlay the observed
                 // thread's pending bytes without advancing the clock.
@@ -1892,6 +1971,18 @@ FIMController::dumpState() const
                 SETranslatingPortProxy virt_mem(
                     tc, SETranslatingPortProxy::Always);
                 virt_mem.readBlob(addr, buf.data(), size);
+                // The same for the physical bytes of each page.
+                EmulationPageTable *table = tc->getProcessPtr()->pTable;
+                const Addr page = table->pageSize();
+                for (uint64_t done = 0; done < size;) {
+                    const Addr va = addr + done;
+                    const uint64_t n =
+                        std::min<uint64_t>(page - va % page, size - done);
+                    Addr pa;
+                    if (table->translate(va, pa))
+                        readAsLoads(pa, buf.data() + done, n);
+                    done += n;
+                }
             }
 
             for (uint64_t i = 0; i < size; i++) {
